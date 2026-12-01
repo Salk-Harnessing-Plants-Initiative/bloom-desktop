@@ -522,6 +522,66 @@ test.describe('Expand Accession Details', () => {
 // ============================================
 
 test.describe('Inline Mapping Editing', () => {
+  test('should lock a scanned plant and let an unscanned one be edited', async () => {
+    const accession = await prisma.accessions.create({
+      data: {
+        name: 'Locked_file.xlsx',
+        mappings: {
+          create: [
+            { plant_barcode: 'LOCK-001', accession_name: 'Col-0' },
+            { plant_barcode: 'LOCK-002', accession_name: 'Ler' },
+          ],
+        },
+      },
+    });
+    const experiment = await prisma.experiment.create({
+      data: {
+        name: 'Lock Experiment',
+        species: 'Soybean',
+        accession_id: accession.id,
+      },
+    });
+    const phenotyper = await prisma.phenotyper.create({
+      data: { name: 'Lock Tester', email: 'lock-tester@example.com' },
+    });
+    await prisma.scan.create({
+      data: {
+        experiment_id: experiment.id,
+        phenotyper_id: phenotyper.id,
+        scanner_name: 'Scanner1',
+        plant_id: 'LOCK-001',
+        path: '/test/scans/LOCK-001',
+        num_frames: 72,
+        exposure_time: 100,
+        gain: 1.0,
+        brightness: 0.5,
+        contrast: 1.0,
+        gamma: 1.0,
+        seconds_per_rot: 7.0,
+        wave_number: 1,
+        plant_age_days: 14,
+      },
+    });
+
+    await window.click('text=Accessions');
+    await window.click(`text=${accession.name}`);
+    const table = window.locator('[data-testid="mappings-table"]');
+    await expect(table.getByText('Scanned')).toHaveCount(1);
+
+    await table.getByText('LOCK-001').click();
+    await expect(table.getByRole('textbox')).toHaveCount(0);
+
+    await table.getByText('LOCK-002').click();
+    const input = table.getByRole('textbox', { name: 'Plant barcode' });
+    await input.fill('LOCK-010');
+    await input.press('Enter');
+    await expect(table.getByText('LOCK-010')).toBeVisible();
+    const saved = await prisma.plantAccessionMappings.findFirst({
+      where: { accession_file_id: accession.id, accession_name: 'Ler' },
+    });
+    expect(saved?.plant_barcode).toBe('LOCK-010');
+  });
+
   test('should enter edit mode when clicking genotype ID cell', async () => {
     const accession = await prisma.accessions.create({
       data: createAccessionData(),

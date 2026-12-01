@@ -139,8 +139,9 @@ export function Accessions() {
           )}
         </div>
         <p className="mb-2 text-xs text-gray-600">
-          You can edit your files here: rename a file, change a plant&apos;s
-          accession, or delete a file.
+          You can edit your files here: rename a file, fix a plant&apos;s
+          barcode or accession until it&apos;s scanned, or delete a file that
+          has no scans yet.
         </p>
 
         {plantSearchError && (

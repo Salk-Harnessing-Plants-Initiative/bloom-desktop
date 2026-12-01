@@ -366,7 +366,7 @@ export function AccessionFileUpload({
               value={uploadName}
               onChange={(e) => setUploadName(e.target.value)}
               disabled={isUploading}
-              className="min-w-64 flex-1 rounded-md border border-gray-300 px-2 py-1 text-sm font-normal"
+              className="w-full max-w-md min-w-0 flex-1 rounded-md border border-gray-300 px-2 py-1 text-sm font-normal"
             />
           </label>
 

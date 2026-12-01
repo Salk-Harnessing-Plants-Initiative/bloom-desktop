@@ -7,6 +7,7 @@
 
 import { ipcMain, BrowserWindow } from 'electron';
 import { accessionDeleteRefusal } from './accession-delete-guard';
+import { updateAccessionMapping } from './accession-mapping-edit';
 import {
   accessionUploadRefusal,
   type UploadedMapping,
@@ -2104,36 +2105,19 @@ export function registerDatabaseHandlers(deps: {
     'db:accessions:updateMapping',
     async (
       _event,
-      mappingId: string,
-      data: { accession_name: string }
+      mappingId: unknown,
+      data: unknown
     ): Promise<DatabaseResponse> => {
-      try {
-        if (!data.accession_name || data.accession_name.trim() === '') {
-          return {
-            success: false,
-            error: 'Accession name cannot be empty',
-          };
-        }
-
-        const mapping = await db.plantAccessionMappings.update({
-          where: { id: mappingId },
-          data: { accession_name: data.accession_name.trim() },
-        });
-
+      // A plant can change only until it's scanned; edits follow the upload rules.
+      const result = await updateAccessionMapping({ db }, mappingId, data);
+      if (result.success) {
         logDatabaseOperation(
           'UPDATE',
           'PlantAccessionMapping',
-          `id=${mappingId} accession_name="${data.accession_name}"`
+          `id=${String(mappingId)} plant_barcode="${result.data?.plant_barcode}" accession_name="${result.data?.accession_name}"`
         );
-
-        return { success: true, data: mapping };
-      } catch (error) {
-        console.error('[DB] Failed to update mapping:', error);
-        return {
-          success: false,
-          error: error instanceof Error ? error.message : 'Unknown error',
-        };
       }
+      return result;
     }
   );
 

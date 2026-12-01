@@ -63,6 +63,7 @@ import { registerExperimentCameraSettingsHandlers } from './experiment-camera-se
 import { registerScanGroupsHandlers } from './scan-groups-handlers';
 import { registerExperimentRecencyHandlers } from './experiment-recency-handlers';
 import { registerAccessionSearchHandlers } from './accession-search-handlers';
+import { registerAccessionMappingHandlers } from './accession-mapping-edit';
 import {
   loadEnvConfig,
   saveEnvConfig,
@@ -1173,6 +1174,7 @@ app.on('ready', async () => {
     registerScanGroupsHandlers({ ipcMain, db: getDatabase() });
     registerExperimentRecencyHandlers({ ipcMain, db: getDatabase() });
     registerAccessionSearchHandlers({ ipcMain, db: getDatabase() });
+    registerAccessionMappingHandlers({ ipcMain, db: getDatabase() });
     registerScanUploadAllHandlers({
       ipcMain,
       db: getDatabase(),

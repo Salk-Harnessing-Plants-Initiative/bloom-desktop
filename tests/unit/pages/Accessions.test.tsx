@@ -77,7 +77,7 @@ describe('Accessions page', () => {
     ).toBeTruthy();
     expect(
       screen.getByText(
-        "You can edit your files here: rename a file, change a plant's accession, or delete a file."
+        "You can edit your files here: rename a file, fix a plant's barcode or accession until it's scanned, or delete a file that has no scans yet."
       )
     ).toBeInTheDocument();
     expect(screen.queryByText('Add New Accession')).not.toBeInTheDocument();
