@@ -132,7 +132,7 @@ describe('AccessionFileUpload', () => {
       });
     });
 
-    it('should display file name after upload', async () => {
+    it('should show the file name, editable, after upload', async () => {
       render(<AccessionFileUpload onUploadComplete={vi.fn()} />);
 
       const file = createMockExcelFile('my-plants.xlsx', [
@@ -144,7 +144,9 @@ describe('AccessionFileUpload', () => {
       await userEvent.upload(input, file);
 
       await waitFor(() => {
-        expect(screen.getByText('my-plants.xlsx')).toBeInTheDocument();
+        expect(screen.getByTestId('upload-file-name')).toHaveValue(
+          'my-plants.xlsx'
+        );
       });
     });
   });
@@ -396,7 +398,7 @@ describe('AccessionFileUpload', () => {
       expect(screen.getByText('G1')).toBeInTheDocument();
     });
 
-    it('should limit preview to 20 rows', async () => {
+    it('should show every row, not only the first 20', async () => {
       const data: string[][] = [['Plant', 'Genotype']];
       for (let i = 1; i <= 30; i++) {
         data.push([`P${i}`, `G${i}`]);
@@ -415,8 +417,9 @@ describe('AccessionFileUpload', () => {
       // First rows should be visible
       expect(screen.getByText('P1')).toBeInTheDocument();
 
-      // Row 25 should NOT be visible (preview limited to 20)
-      expect(screen.queryByText('P25')).not.toBeInTheDocument();
+      // Every row is shown, so it can be checked and fixed before upload.
+      expect(screen.getByText('P25')).toBeInTheDocument();
+      expect(screen.getByText('P30')).toBeInTheDocument();
     });
   });
 

@@ -7,6 +7,10 @@
 
 import { ipcMain, BrowserWindow } from 'electron';
 import { accessionDeleteRefusal } from './accession-delete-guard';
+import {
+  accessionUploadRefusal,
+  type UploadedMapping,
+} from './accession-upload-check';
 import { getDatabase } from './database';
 import { scanListWhere } from './scan-filters';
 import type { Prisma, PrismaClient } from '@prisma/client';
@@ -1943,13 +1947,21 @@ export function registerDatabaseHandlers(deps: {
     async (
       _event,
       accessionData: { name: string },
-      mappings: { plant_barcode: string; accession_name?: string }[]
+      mappings: UploadedMapping[]
     ): Promise<DatabaseResponse> => {
       try {
+        // The upload's checks run again here, so nothing invalid is ever saved.
+        const refusal = await accessionUploadRefusal(
+          db,
+          accessionData,
+          mappings
+        );
+        if (refusal) return { success: false, error: refusal };
+
         // Create accession with plant mappings in atomic transaction
         const result = await db.$transaction(async (tx) => {
           const accession = await tx.accessions.create({
-            data: { name: accessionData.name },
+            data: { name: accessionData.name.trim() },
           });
 
           // Process mappings in batches of 100
@@ -1961,8 +1973,8 @@ export function registerDatabaseHandlers(deps: {
             await tx.plantAccessionMappings.createMany({
               data: batch.map((m) => ({
                 accession_file_id: accession.id,
-                plant_barcode: m.plant_barcode,
-                accession_name: m.accession_name ?? null,
+                plant_barcode: m.plant_barcode.trim(),
+                accession_name: m.accession_name?.trim() ?? null,
               })),
             });
             totalCreated += batch.length;

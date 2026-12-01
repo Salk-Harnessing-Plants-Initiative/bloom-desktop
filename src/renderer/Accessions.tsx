@@ -206,7 +206,10 @@ export function Accessions() {
 
       <section className={SECTION} data-testid="upload-section">
         <h2 className="text-xs font-bold mb-3">Upload Accession File</h2>
-        <AccessionFileUpload onUploadComplete={fetchAccessions} />
+        <AccessionFileUpload
+          onUploadComplete={fetchAccessions}
+          existingNames={accessions.map((a) => a.name)}
+        />
       </section>
     </div>
   );

@@ -632,7 +632,12 @@ export interface DatabaseAPI {
     ) => Promise<DatabaseResponse<Accessions>>;
     createWithMappings: (
       accessionData: { name: string },
-      mappings: { plant_barcode: string; accession_name?: string }[]
+      /** `row`: the spreadsheet row, so a refusal can name it. */
+      mappings: {
+        plant_barcode: string;
+        accession_name?: string;
+        row?: number;
+      }[]
     ) => Promise<DatabaseResponse<Accessions & { mappingCount: number }>>;
     getMappings: (
       accessionId: string

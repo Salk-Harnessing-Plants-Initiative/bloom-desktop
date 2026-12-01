@@ -353,7 +353,12 @@ const databaseAPI: DatabaseAPI = {
       ipcRenderer.invoke('db:accessions:create', data),
     createWithMappings: (
       accessionData: { name: string },
-      mappings: { plant_barcode: string; accession_name?: string }[]
+      /** `row`: the spreadsheet row, so a refusal can name it. */
+      mappings: {
+        plant_barcode: string;
+        accession_name?: string;
+        row?: number;
+      }[]
     ) =>
       ipcRenderer.invoke(
         'db:accessions:createWithMappings',
