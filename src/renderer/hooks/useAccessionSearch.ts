@@ -25,7 +25,11 @@ export function useAccessionSearch(search: string) {
 
   useEffect(() => {
     setError(null);
-    if (text === '') return;
+    if (text === '') {
+      // Nothing to keep showing once the search is cleared.
+      setMatches(null);
+      return;
+    }
     let current = true;
     const timer = setTimeout(async () => {
       try {
@@ -58,9 +62,11 @@ export function useAccessionSearch(search: string) {
     text,
     /**
      * Plant matches: for the current text once they arrive, and until then the last
-     * answer's, so the list doesn't empty out on every pause in typing.
+     * answer's, so the list doesn't empty out on every pause in typing. None after
+     * a failed search: the page then says only file names are searched.
      */
-    plantMatches: text !== '' && matches ? matches.byFile : NO_MATCHES,
+    plantMatches:
+      text !== '' && matches && !error ? matches.byFile : NO_MATCHES,
     /** True while the plant search for the current text hasn't answered. */
     searchingPlants: text !== '' && matches?.text !== text && !error,
     error,
