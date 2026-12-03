@@ -4,7 +4,7 @@
  * plants the new file leaves out. An experiment without a file is attached at once.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { AttachAccessionSection } from '../../../src/renderer/components/AttachAccessionSection';
@@ -75,11 +75,16 @@ describe('AttachAccessionSection: switching an experiment to another file', () =
     const { user, onAttached } = await chooseAndAttach();
     const warning = await screen.findByTestId('attach-switch-warning');
     expect(warning).toHaveTextContent(
-      'This experiment already uses STL_soy.xlsx. Attaching STL_soy_v2.xlsx switches it to the new file for future scans. Nothing is deleted, and the 48 plants already scanned keep their saved accessions.'
+      'This experiment uses STL_soy.xlsx. Switch to STL_soy_v2.xlsx?'
     );
-    expect(screen.getByTestId('attach-switch-missing')).toHaveTextContent(
-      '3 scanned plants aren’t in STL_soy_v2.xlsx: STL-007, STL-012, STL-031.'
+    expect(warning).toHaveTextContent(
+      'Scanned plants missing from STL_soy_v2.xlsx (3):'
     );
+    expect(
+      within(screen.getByTestId('attach-switch-missing'))
+        .getAllByRole('listitem')
+        .map((li) => li.textContent)
+    ).toEqual(['STL-007', 'STL-012', 'STL-031']);
     expect(checkAttachSwitch).toHaveBeenCalledWith('exp-1', 'acc-2');
     expect(attachAccession).not.toHaveBeenCalled();
     expect(
@@ -106,26 +111,20 @@ describe('AttachAccessionSection: switching an experiment to another file', () =
     expect(attachAccession).not.toHaveBeenCalled();
   });
 
-  it('lists the first 10 left-out plants, then how many more', async () => {
+  it('lists every missing plant in the scrolling box', async () => {
     checkAttachSwitch.mockResolvedValue(
-      switchCheck(Array.from({ length: 12 }, (_, i) => `P-${i + 1}`))
+      switchCheck(Array.from({ length: 40 }, (_, i) => `P-${i + 1}`))
     );
     await chooseAndAttach();
-    expect(
-      await screen.findByTestId('attach-switch-missing')
-    ).toHaveTextContent(
-      '12 scanned plants aren’t in STL_soy_v2.xlsx: P-1, P-2, P-3, P-4, P-5, P-6, P-7, P-8, P-9, P-10, and 2 more.'
-    );
+    const box = await screen.findByTestId('attach-switch-missing');
+    expect(within(box).getAllByRole('listitem')).toHaveLength(40);
+    expect(box).toHaveClass('overflow-y-auto');
   });
 
-  it('says when nothing is scanned yet, and names no plants', async () => {
-    checkAttachSwitch.mockResolvedValue(switchCheck([], 0));
+  it('shows no list when the new file has every scanned plant', async () => {
+    checkAttachSwitch.mockResolvedValue(switchCheck([], 5));
     await chooseAndAttach();
-    expect(
-      await screen.findByTestId('attach-switch-warning')
-    ).toHaveTextContent(
-      'Nothing is deleted, and no plants have been scanned yet.'
-    );
+    await screen.findByTestId('attach-switch-warning');
     expect(
       screen.queryByTestId('attach-switch-missing')
     ).not.toBeInTheDocument();

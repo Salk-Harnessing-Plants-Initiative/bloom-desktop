@@ -1,13 +1,10 @@
 /**
  * Shown before an experiment that already uses an accession file is switched to another
- * one: nothing is deleted and saved scans keep their accessions, but future scans look
- * plants up in the new file, so scanned plants it leaves out are named.
+ * one. Saved scans keep their accessions; the scanned plants the new file leaves out are
+ * listed in a small scrolling box, since they can't be scanned again in this experiment.
  */
 
 import type { AttachSwitchCheck } from '../../types/experiment-attach';
-
-/** How many left-out plants are named before "and N more". */
-const MAX_PLANTS_LISTED = 10;
 
 interface AttachSwitchWarningProps {
   check: AttachSwitchCheck & { currentFile: { id: string; name: string } };
@@ -16,17 +13,13 @@ interface AttachSwitchWarningProps {
   onCancel: () => void;
 }
 
-const plants = (n: number) => `${n} ${n === 1 ? 'plant' : 'plants'}`;
-
 export function AttachSwitchWarning({
   check,
   newFileName,
   onSwitch,
   onCancel,
 }: AttachSwitchWarningProps) {
-  const { currentFile, scannedPlants, missingPlants } = check;
-  const listed = missingPlants.slice(0, MAX_PLANTS_LISTED);
-  const more = missingPlants.length - listed.length;
+  const { currentFile, missingPlants } = check;
   return (
     <div
       role="alertdialog"
@@ -35,24 +28,24 @@ export function AttachSwitchWarning({
       className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-2"
     >
       <p>
-        <strong>This experiment already uses {currentFile.name}.</strong>{' '}
-        Attaching {newFileName} switches it to the new file for future scans.
-        Nothing is deleted
-        {scannedPlants > 0
-          ? `, and the ${plants(scannedPlants)} already scanned keep their saved accessions.`
-          : ', and no plants have been scanned yet.'}
+        This experiment uses <strong>{currentFile.name}</strong>. Switch to{' '}
+        <strong>{newFileName}</strong>?
       </p>
       {missingPlants.length > 0 && (
-        <p data-testid="attach-switch-missing">
-          <strong>
-            {missingPlants.length === 1
-              ? '1 scanned plant isn’t'
-              : `${missingPlants.length} scanned plants aren’t`}{' '}
-            in {newFileName}:
-          </strong>{' '}
-          {listed.join(', ')}
-          {more > 0 ? `, and ${more} more` : ''}.
-        </p>
+        <div>
+          <p className="mb-1">
+            Scanned plants missing from {newFileName} ({missingPlants.length}):
+          </p>
+          <ul
+            data-testid="attach-switch-missing"
+            aria-label={`Scanned plants missing from ${newFileName}`}
+            className="max-h-24 overflow-y-auto rounded border border-amber-200 bg-white px-2 py-1 font-mono text-[11px] text-gray-800"
+          >
+            {missingPlants.map((barcode) => (
+              <li key={barcode}>{barcode}</li>
+            ))}
+          </ul>
+        </div>
       )}
       <div className="flex justify-center gap-2">
         <button
