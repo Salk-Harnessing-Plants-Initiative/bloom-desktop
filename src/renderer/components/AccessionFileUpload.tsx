@@ -449,9 +449,12 @@ export function AccessionFileUpload({
               {isUploading ? 'Uploading...' : 'Upload Accession File'}
             </button>
 
+            {/* Locked while saving and during "Done uploading!": resetting then would
+                cancel the timer that refreshes the list (#520). */}
             <button
               onClick={resetForm}
-              className="px-4 py-2 rounded-md text-sm font-medium text-gray-600 hover:bg-gray-100 transition-colors"
+              disabled={locked}
+              className="px-4 py-2 rounded-md text-sm font-medium text-gray-600 hover:bg-gray-100 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
             >
               Cancel
             </button>

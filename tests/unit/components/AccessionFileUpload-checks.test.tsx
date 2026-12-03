@@ -203,6 +203,39 @@ describe('AccessionFileUpload checks', () => {
     expect(screen.queryByTestId('preview-table')).not.toBeInTheDocument();
   });
 
+  it('locks Cancel during "Done uploading!", so the list is still refreshed (#520)', async () => {
+    const onUploadComplete = vi.fn();
+    const { user } = await openUpload(
+      'STL_soy.xlsx',
+      [
+        ['Barcode', 'Line'],
+        ['STL-001', 'Col-0'],
+      ],
+      [],
+      onUploadComplete
+    );
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancel).toBeEnabled();
+    await user.click(uploadButton());
+    await screen.findByText('Done uploading!');
+    expect(cancel).toBeDisabled();
+    await user.click(cancel);
+    await waitFor(() => expect(onUploadComplete).toHaveBeenCalledTimes(1), {
+      timeout: SUCCESS_PAUSE_MS + 1000,
+    });
+  });
+
+  it('locks Cancel while the file is saving', async () => {
+    createWithMappings.mockReturnValue(new Promise(() => undefined));
+    const user = await open('STL_soy.xlsx', [
+      ['Barcode', 'Line'],
+      ['STL-001', 'Col-0'],
+    ]);
+    await user.click(uploadButton());
+    await screen.findByRole('button', { name: 'Uploading...' });
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  });
+
   it('does nothing if the page is left during "Done uploading!"', async () => {
     const onUploadComplete = vi.fn();
     const { user, unmount } = await openUpload(
