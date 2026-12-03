@@ -221,12 +221,20 @@ export function AccessionUploadPreview({
         problemsByPage={problemsByPage}
         onPage={setPage}
       />
-      <p className="text-xs text-gray-500">
-        Click a Plant ID or Accession cell to fix it, or × to leave a row out.
-        Your edits are uploaded; the Excel file is not changed. To start over,
-        press Cancel and choose the file again. Keep barcode columns formatted
-        as Text in Excel so leading zeros aren&apos;t lost.
-      </p>
+      <ul
+        data-testid="preview-help"
+        className="space-y-0.5 text-xs text-gray-500"
+      >
+        <li>
+          Click a Plant ID or Accession cell to fix it, or × to leave a row out.
+        </li>
+        <li>Your edits are uploaded; the Excel file is not changed.</li>
+        <li>To start over, press Cancel and choose the file again.</li>
+        <li>
+          Keep barcode columns formatted as Text in Excel so leading zeros
+          aren&apos;t lost.
+        </li>
+      </ul>
     </div>
   );
 }
