@@ -370,12 +370,9 @@ class Scanner:
                             f"STATUS:Couldn't stop triggered capture: {_one_line(e)}"
                         )
 
-            # Save first, so a failed return home can't cost the frames
+            # The full circle ends where it started, so, as in the original app, nothing
+            # moves after it: the turntable can't fail a scan whose frames are saved (#537).
             frames_captured = self._save_frames(frames, output_dir)
-
-            # Return to home
-            self.daq.home()
-            write_line("STATUS:Turntable returned to home position")
 
             # Report results
             success = frames_captured == num_frames

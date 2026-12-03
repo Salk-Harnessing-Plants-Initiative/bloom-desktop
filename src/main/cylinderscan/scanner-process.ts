@@ -146,7 +146,7 @@ export class ScannerProcess extends EventEmitter {
    * This executes the full scanning workflow:
    * 1. Home turntable to 0°
    * 2. For each frame: rotate, trigger the camera
-   * 3. Return to home position, and save the frames
+   * 3. Save the frames (the full turn ends at the start: no move after it)
    * 4. Save to database (if metadata provided)
    *
    * @returns Promise resolving to scan result (includes scan_id if saved to database)
