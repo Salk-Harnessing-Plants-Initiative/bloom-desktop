@@ -1,9 +1,9 @@
 /**
- * The upload preview: the sheet in pages of 100 rows, the chosen Plant ID and Accession
- * columns highlighted and editable in place, cells with a problem outlined in red with
- * the reason, and the problems listed above with links to their rows. Rows can be
- * deleted. Edits and deletes change only what is uploaded, not the Excel file.
- * Every row is checked, whatever page is shown.
+ * The upload preview: the sheet in pages of 100 rows with the pager above, the chosen
+ * Plant ID and Accession columns highlighted and editable in place, cells with a
+ * problem outlined in red with the reason, and the problems listed above with links to
+ * their rows. Rows can be deleted. Edits and deletes change only what is uploaded, not
+ * the Excel file. Every row is checked, whatever page is shown.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -153,13 +153,23 @@ export function AccessionUploadPreview({
         disabled={disabled}
       />
 
+      <AccessionPreviewPager
+        page={current}
+        pageCount={pageCount}
+        rowsPerPage={ROWS_PER_PAGE}
+        totalRows={data.length}
+        problemsByPage={problemsByPage}
+        onPage={setPage}
+      />
+      {/* No scroll box of its own: the page scrolls, so a page of rows is read top to
+          bottom and Previous / Next always open a page at its first row. */}
       <div
         ref={tableRef}
         data-testid="preview-table"
-        className="max-h-96 overflow-auto rounded-md border border-gray-200"
+        className="overflow-x-auto rounded-md border border-gray-200"
       >
         <table className="min-w-full text-sm">
-          <thead className="sticky top-0 bg-gray-100">
+          <thead className="bg-gray-100">
             <tr>
               <th className="border-b px-2 py-2 text-left text-xs font-medium text-gray-500">
                 Row
@@ -204,14 +214,6 @@ export function AccessionUploadPreview({
           </tbody>
         </table>
       </div>
-      <AccessionPreviewPager
-        page={current}
-        pageCount={pageCount}
-        rowsPerPage={ROWS_PER_PAGE}
-        totalRows={data.length}
-        problemsByPage={problemsByPage}
-        onPage={setPage}
-      />
       <ul
         data-testid="preview-help"
         className="space-y-0.5 text-xs text-gray-500"

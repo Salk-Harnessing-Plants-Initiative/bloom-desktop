@@ -58,6 +58,16 @@ describe('Accession upload preview pages', () => {
     expect(pageButton('Next')).toBeDisabled();
   });
 
+  it('puts the pager above the table, which has no scroll box of its own', async () => {
+    await openUpload('P.xlsx', plantRows(250));
+    const table = screen.getByTestId('preview-table');
+    expect(
+      pager().compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+    // The page scrolls instead, so Previous / Next open a page at its first row.
+    expect(table.className).not.toMatch(/max-h-|overflow-auto|overflow-y/);
+  });
+
   it('has no page buttons for 100 rows or fewer', async () => {
     await openUpload('P.xlsx', plantRows(40));
     expect(shown()).toHaveTextContent('Rows 1–40 of 40');
