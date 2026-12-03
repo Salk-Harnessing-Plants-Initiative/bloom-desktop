@@ -707,7 +707,9 @@ test.describe('Upload Processing', () => {
     await navigateToAccessions();
 
     // Initially no accessions
-    await expect(window.getByText(/no accessions/i)).toBeVisible();
+    await expect(
+      window.getByText('No accession files yet. Upload one below.')
+    ).toBeVisible();
 
     const fileInput = window.locator('input[type="file"]');
     await fileInput.setInputFiles(SINGLE_SHEET_FILE);
@@ -960,7 +962,9 @@ test.describe('Real-World Data Upload', () => {
     await navigateToAccessions();
 
     // Initially no accessions
-    await expect(window.getByText(/no accessions/i)).toBeVisible();
+    await expect(
+      window.getByText('No accession files yet. Upload one below.')
+    ).toBeVisible();
 
     const fileInput = window.locator('input[type="file"]');
     await fileInput.setInputFiles(REAL_DATA_FILE);

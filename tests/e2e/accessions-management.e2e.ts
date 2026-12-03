@@ -374,6 +374,27 @@ test.describe('Expand Accession Details', () => {
     });
   });
 
+  test('should keep the file list usable in a short window', async () => {
+    const accession = await prisma.accessions.create({
+      data: createAccessionData(),
+    });
+    // A short window, like a small station screen: the list must keep its own height
+    // instead of being squeezed under the Upload section.
+    await electronApp.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0].setSize(1024, 600);
+    });
+
+    await window.click('text=Accessions');
+    const list = window.getByTestId('accession-files');
+    await expect(list).toBeVisible();
+    expect((await list.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(150);
+
+    await window.click(`text=${accession.name}`);
+    await expect(window.locator('button:has-text("Edit")')).toBeVisible({
+      timeout: 3000,
+    });
+  });
+
   test('should show mapping count in expanded view', async () => {
     const accession = await prisma.accessions.create({
       data: createAccessionData(),
