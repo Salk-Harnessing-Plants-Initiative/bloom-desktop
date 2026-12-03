@@ -109,6 +109,44 @@ async function setUp(scanDeleted = false) {
   };
 }
 
+/** A scan of a plant in an experiment, by the phenotyper setUp made. */
+async function addScan(
+  experiment_id: string,
+  plant_id: string,
+  deleted = false
+) {
+  const phenotyper = await prisma.phenotyper.findFirstOrThrow();
+  await prisma.scan.create({
+    data: {
+      experiment_id,
+      phenotyper_id: phenotyper.id,
+      scanner_name: 'SlowScanner',
+      plant_id,
+      path: `scans/${plant_id}`,
+      num_frames: 72,
+      exposure_time: 10000,
+      gain: 100,
+      brightness: 0,
+      contrast: 0,
+      gamma: 1,
+      seconds_per_rot: 7,
+      wave_number: 1,
+      plant_age_days: 10,
+      deleted,
+    },
+  });
+}
+
+/** Another file, with an experiment of its own. */
+async function otherFileExperiment() {
+  const other = await prisma.accessions.create({
+    data: { name: 'Other.xlsx' },
+  });
+  return prisma.experiment.create({
+    data: { name: 'Other', species: 'Soybean', accession_id: other.id },
+  });
+}
+
 beforeAll(async () => {
   await prisma.$connect();
   registerDatabaseHandlers({ markMetadataDeleted: () => undefined });
@@ -238,12 +276,7 @@ describe('db:accessions:updateMapping', () => {
 
   it("ignores plant dates in another file's experiment", async () => {
     const { unscanned } = await setUp();
-    const other = await prisma.accessions.create({
-      data: { name: 'Other.xlsx' },
-    });
-    const otherExperiment = await prisma.experiment.create({
-      data: { name: 'Other', species: 'Soybean', accession_id: other.id },
-    });
+    const otherExperiment = await otherFileExperiment();
     const wave = await prisma.cylinderWave.create({
       data: {
         experiment_id: otherExperiment.id,
@@ -264,6 +297,48 @@ describe('db:accessions:updateMapping', () => {
     ).toBe(true);
   });
 
+  it('refuses a barcode that already has scans in an experiment using this file', async () => {
+    const { file, unscanned } = await setUp();
+    const experiment = await prisma.experiment.findFirstOrThrow({
+      where: { accession_id: file.id },
+    });
+    // A scan of a barcode that isn't in the file, e.g. from before the file was attached.
+    await addScan(experiment.id, 'STL-050');
+    expect((await edit(unscanned.id, { plant_barcode: 'stl-050' })).error).toBe(
+      "stl-050 already has scans in an experiment using this file, so another plant can't take that barcode."
+    );
+  });
+
+  it("ignores scans in another file's experiment", async () => {
+    const { unscanned } = await setUp();
+    const otherExperiment = await otherFileExperiment();
+    await addScan(otherExperiment.id, 'STL-002');
+    await addScan(otherExperiment.id, 'STL-050');
+    expect(
+      (await edit(unscanned.id, { plant_barcode: 'STL-050' })).success
+    ).toBe(true);
+  });
+
+  it("lets an old row's accession be fixed when its barcode breaks the rules", async () => {
+    const file = await prisma.accessions.create({
+      data: {
+        name: 'Old.xlsx',
+        mappings: {
+          create: [{ plant_barcode: 'PLANT 01', accession_name: 'Col-0' }],
+        },
+      },
+      include: { mappings: true },
+    });
+    const [old] = file.mappings;
+    expect((await edit(old.id, { accession_name: 'Ler' })).success).toBe(true);
+    expect((await edit(old.id, { plant_barcode: 'PLANT 02' })).error).toContain(
+      'can only use letters, digits, - and _'
+    );
+    expect((await edit(old.id, { plant_barcode: 'PLANT_01' })).success).toBe(
+      true
+    );
+  });
+
   it('refuses malformed requests', async () => {
     expect((await edit('', { accession_name: 'x' })).success).toBe(false);
     expect((await edit('id', {})).error).toBe('Nothing to change.');
@@ -274,9 +349,14 @@ describe('db:accessions:updateMapping', () => {
 describe('listScannedBarcodes', () => {
   it("lists a file's scanned barcodes, lowercase, without deleted scans", async () => {
     const { file } = await setUp();
-    expect(await listScannedBarcodes({ db: prisma }, file.id)).toEqual({
-      success: true,
-      data: ['stl-001'],
+    const experiment = await prisma.experiment.findFirstOrThrow({
+      where: { accession_id: file.id },
     });
+    await addScan(experiment.id, 'STL-002');
+    await addScan(experiment.id, 'STL-003', true);
+    await addScan((await otherFileExperiment()).id, 'STL-004');
+    const result = await listScannedBarcodes({ db: prisma }, file.id);
+    expect(result.success).toBe(true);
+    expect([...(result.data ?? [])].sort()).toEqual(['stl-001', 'stl-002']);
   });
 });

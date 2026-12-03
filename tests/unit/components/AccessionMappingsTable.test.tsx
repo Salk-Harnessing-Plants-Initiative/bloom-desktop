@@ -99,6 +99,11 @@ describe('AccessionMappingsTable', () => {
     await user.keyboard('{Enter}');
     await user.click(screen.getByText('Ler'));
     await user.type(screen.getByRole('textbox'), 'xx{Escape}');
+    // Escape closes the editor and keeps the old value, and nothing saves it later.
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByText('Ler')).toBeInTheDocument();
+    await user.tab();
+    await user.click(screen.getByText('STL-002'));
     expect(updateMapping).not.toHaveBeenCalled();
   });
 

@@ -4,8 +4,9 @@
  * ignoring case, in an experiment that uses this file. That scan already saved the
  * accession name, so changing the row then would make the file disagree with it.
  * Edits follow the upload rules: barcode characters, nothing blank, and no barcode
- * twice in the same file, ignoring case. A barcode also can't change while it, or the
- * barcode it would become, has plant dates in a wave of an experiment using the file.
+ * twice in the same file, ignoring case. A barcode also can't change to one that already
+ * has scans, nor while it, or the barcode it would become, has plant dates in a wave of
+ * an experiment using the file. An old row's barcode is checked only when it changes.
  */
 
 import type { IpcMain } from 'electron';
@@ -135,10 +136,13 @@ export async function updateAccessionMapping(
       if (!mapping)
         throw new EditRefused('That plant is no longer in the file.');
 
-      const [{ scans }] = await tx.$queryRawUnsafe<
-        Array<{ scans: number | bigint }>
-      >(SCANS_OF_BARCODE_SQL, mapping.accession_file_id, mapping.plant_barcode);
-      if (Number(scans) > 0) {
+      const scansOf = async (b: string) => {
+        const [{ scans }] = await tx.$queryRawUnsafe<
+          Array<{ scans: number | bigint }>
+        >(SCANS_OF_BARCODE_SQL, mapping.accession_file_id, b);
+        return Number(scans);
+      };
+      if ((await scansOf(mapping.plant_barcode)) > 0) {
         throw new EditRefused(
           `${mapping.plant_barcode} has been scanned, so its row can't be changed: its scans already saved its accession.`
         );
@@ -150,9 +154,11 @@ export async function updateAccessionMapping(
         mapping.accession_name ??
         ''
       ).trim();
-      if (barcode === '')
+      // An old row's barcode is checked only when it is being changed, so a row
+      // uploaded before these rules can still have its accession fixed.
+      if (edit.plant_barcode !== undefined && barcode === '')
         throw new EditRefused("The plant barcode can't be empty.");
-      if (!BARCODE_PATTERN.test(barcode)) {
+      if (edit.plant_barcode !== undefined && !BARCODE_PATTERN.test(barcode)) {
         throw new EditRefused(
           'Plant barcodes can only use letters, digits, - and _, or a scan could never match them.'
         );
@@ -174,6 +180,11 @@ export async function updateAccessionMapping(
           )
         ) {
           throw new EditRefused(`${barcode} is already in this file.`);
+        }
+        if ((await scansOf(barcode)) > 0) {
+          throw new EditRefused(
+            `${barcode} already has scans in an experiment using this file, so another plant can't take that barcode.`
+          );
         }
       }
       if (barcode !== mapping.plant_barcode) {
