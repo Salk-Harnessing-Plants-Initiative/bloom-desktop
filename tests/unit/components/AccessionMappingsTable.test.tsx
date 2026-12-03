@@ -91,6 +91,22 @@ describe('AccessionMappingsTable', () => {
     expect(onSaved).not.toHaveBeenCalled();
   });
 
+  it('shows an error when the save itself fails, and keeps the old value', async () => {
+    updateMapping.mockRejectedValue(new Error('No handler registered'));
+    const user = userEvent.setup();
+    const onSaved = renderTable();
+    await screen.findByText('Scanned');
+    await user.click(screen.getByText('Ler'));
+    const input = screen.getByRole('textbox', { name: 'Accession' });
+    await user.clear(input);
+    await user.type(input, 'Cvi{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The change could not be saved (No handler registered).'
+    );
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(screen.getByText('Ler')).toBeInTheDocument();
+  });
+
   it('saves nothing when the value is unchanged, and Escape cancels', async () => {
     const user = userEvent.setup();
     renderTable();

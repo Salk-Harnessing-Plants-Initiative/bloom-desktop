@@ -79,11 +79,18 @@ export function AccessionMappingsTable({
     setEditing(null);
     const before = mappings.find((m) => m.id === id);
     if (!before || (before[field] ?? '') === draft) return;
-    const result = await window.electron.database.accessions.updateMapping(id, {
-      [field]: draft,
-    });
-    if (result.success && result.data) onSaved(result.data);
-    else setRefusal(result.error || 'The change could not be saved.');
+    try {
+      const result = await window.electron.database.accessions.updateMapping(
+        id,
+        { [field]: draft }
+      );
+      if (result.success && result.data) onSaved(result.data);
+      else setRefusal(result.error || 'The change could not be saved.');
+    } catch (err) {
+      setRefusal(
+        `The change could not be saved (${err instanceof Error ? err.message : 'Unknown error'}).`
+      );
+    }
   };
 
   const cell = (m: PlantMapping, field: Field) =>

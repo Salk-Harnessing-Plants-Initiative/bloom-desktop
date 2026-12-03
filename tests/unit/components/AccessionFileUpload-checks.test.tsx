@@ -154,6 +154,20 @@ describe('AccessionFileUpload checks', () => {
     expect(uploadButton()).toBeDisabled();
   });
 
+  it('keeps Upload disabled after a successful upload, until the form resets', async () => {
+    const user = await open('STL_soy.xlsx', [
+      ['Barcode', 'Line'],
+      ['STL-001', 'Col-0'],
+    ]);
+    await user.click(uploadButton());
+    expect(await screen.findByText('Done uploading!')).toBeInTheDocument();
+    expect(uploadButton()).toBeDisabled();
+    expect(screen.getByTestId('upload-file-name')).toBeDisabled();
+    await user.click(uploadButton());
+    expect(createWithMappings).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Done uploading!')).toBeInTheDocument();
+  });
+
   it("shows the main process's refusal", async () => {
     createWithMappings.mockResolvedValue({
       success: false,

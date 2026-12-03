@@ -60,6 +60,10 @@ export function AccessionFileUpload({
 
   // Upload state
   const [isUploading, setIsUploading] = useState(false);
+  // Set once the file is saved, until the form resets: a second click in that pause
+  // would be refused as a duplicate name and hide "Done uploading!".
+  const [uploaded, setUploaded] = useState(false);
+  const locked = isUploading || uploaded;
   const [message, setMessage] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -113,6 +117,7 @@ export function AccessionFileUpload({
     setSelectedPlantId(null);
     setSelectedAccessionCol(null);
     setIsUploading(false);
+    setUploaded(false);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -234,7 +239,7 @@ export function AccessionFileUpload({
    * Handle upload
    */
   const handleUpload = useCallback(async () => {
-    if (isUploadDisabled) return;
+    if (isUploadDisabled || locked) return;
 
     setIsUploading(true);
     setMessage('Uploading...');
@@ -257,6 +262,7 @@ export function AccessionFileUpload({
         );
 
       if (result.success) {
+        setUploaded(true);
         setMessage('Done uploading!');
         // Reset form after brief delay to show success message
         setTimeout(() => {
@@ -272,7 +278,7 @@ export function AccessionFileUpload({
     } finally {
       setIsUploading(false);
     }
-  }, [isUploadDisabled, rows, uploadName, resetForm, onUploadComplete]);
+  }, [isUploadDisabled, locked, rows, uploadName, resetForm, onUploadComplete]);
 
   /** An edit in the preview; it changes only what is uploaded. */
   const handleEditCell = useCallback(
@@ -365,7 +371,7 @@ export function AccessionFileUpload({
               data-testid="upload-file-name"
               value={uploadName}
               onChange={(e) => setUploadName(e.target.value)}
-              disabled={isUploading}
+              disabled={locked}
               className="w-full max-w-md min-w-0 flex-1 rounded-md border border-gray-300 px-2 py-1 text-sm font-normal"
             />
           </label>
@@ -447,7 +453,7 @@ export function AccessionFileUpload({
             accessionIndex={sameColumn ? -1 : accessionIndex}
             problems={problems}
             onEditCell={handleEditCell}
-            disabled={isUploading}
+            disabled={locked}
           />
 
           {/* Upload Button */}
@@ -455,14 +461,14 @@ export function AccessionFileUpload({
             <button
               data-testid="upload-button"
               onClick={handleUpload}
-              disabled={isUploadDisabled || isUploading}
+              disabled={isUploadDisabled || locked}
               title={
                 problems.length > 0
                   ? 'Fix the problems listed above first'
                   : undefined
               }
               className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${
-                isUploadDisabled || isUploading
+                isUploadDisabled || locked
                   ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
                   : 'bg-lime-700 text-white hover:bg-lime-800'
               }`}
