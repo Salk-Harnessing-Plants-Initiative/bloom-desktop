@@ -7,6 +7,8 @@
 
 import { useEffect, useState } from 'react';
 import { useWaveMetadataLinks } from '../hooks/useWaveMetadataLinks';
+import type { AttachSwitchCheck } from '../../types/experiment-attach';
+import { AttachSwitchWarning } from './AttachSwitchWarning';
 
 interface Accession {
   id: string;
@@ -41,6 +43,10 @@ export function AttachAccessionSection<T extends AttachableExperiment>({
   const [isAttaching, setIsAttaching] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Set when the experiment already uses another file: the switch waits for a yes.
+  const [pendingSwitch, setPendingSwitch] = useState<
+    (AttachSwitchCheck & { currentFile: { id: string; name: string } }) | null
+  >(null);
 
   // GraviScan experiments link a metadata file to a wave instead.
   const [graviAccessions, setGraviAccessions] = useState<Accession[]>([]);
@@ -68,19 +74,39 @@ export function AttachAccessionSection<T extends AttachableExperiment>({
     setExperimentId(id);
     // The two kinds of file differ, so a choice made for one kind is dropped.
     setAccessionId('');
+    setPendingSwitch(null);
   };
 
-  const handleAttach = async () => {
+  const handleAttach = async (confirmed = false) => {
     if (!experimentId || !accessionId) return;
     setIsAttaching(true);
     setSuccess(null);
     setError(null);
+    setPendingSwitch(null);
     try {
       if (isGraviscan) {
         if (await link(waveNumber, accessionId)) {
           setSuccess('Metadata file successfully linked.');
         }
         return;
+      }
+      if (!confirmed) {
+        const check =
+          await window.electron.database.experiments.checkAttachSwitch(
+            experimentId,
+            accessionId
+          );
+        if (!check.success || !check.data) {
+          setError(
+            `Couldn't check the experiment's current accession file (${check.error || 'Unknown error'}), so nothing was attached.`
+          );
+          return;
+        }
+        const { currentFile } = check.data;
+        if (currentFile && currentFile.id !== accessionId) {
+          setPendingSwitch({ ...check.data, currentFile });
+          return;
+        }
       }
       const result = await window.electron.database.experiments.attachAccession(
         experimentId,
@@ -184,7 +210,10 @@ export function AttachAccessionSection<T extends AttachableExperiment>({
               id="attach-accession-select"
               className={SELECT_CLASS}
               value={accessionId}
-              onChange={(e) => setAccessionId(e.target.value)}
+              onChange={(e) => {
+                setAccessionId(e.target.value);
+                setPendingSwitch(null);
+              }}
               disabled={accessions.length === 0}
             >
               {accessions.length === 0 ? (
@@ -203,12 +232,25 @@ export function AttachAccessionSection<T extends AttachableExperiment>({
           </div>
         )}
 
+        {pendingSwitch && (
+          <AttachSwitchWarning
+            check={pendingSwitch}
+            newFileName={
+              accessions.find((a) => a.id === accessionId)?.name ?? 'this file'
+            }
+            onSwitch={() => void handleAttach(true)}
+            onCancel={() => setPendingSwitch(null)}
+          />
+        )}
+
         <div className="flex justify-center">
           <button
             type="button"
             className="block p-2 rounded-md bg-gray-200 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none border border-gray-300 disabled:opacity-50 disabled:cursor-not-allowed"
-            onClick={handleAttach}
-            disabled={isAttaching || !experimentId || !accessionId}
+            onClick={() => void handleAttach()}
+            disabled={
+              isAttaching || !experimentId || !accessionId || !!pendingSwitch
+            }
           >
             {isAttaching
               ? 'Attaching...'

@@ -210,6 +210,13 @@ const databaseAPI: DatabaseAPI = {
     update: (id: string, data: ExperimentUpdateData) =>
       ipcRenderer.invoke('db:experiments:update', id, data),
     delete: (id: string) => ipcRenderer.invoke('db:experiments:delete', id),
+    /** What attaching a file would change: the current file and scanned plants it leaves out. */
+    checkAttachSwitch: (experimentId: string, accessionId: string) =>
+      ipcRenderer.invoke(
+        'db:experiments:checkAttachSwitch',
+        experimentId,
+        accessionId
+      ),
     attachAccession: (experimentId: string, accessionId: string) =>
       ipcRenderer.invoke(
         'db:experiments:attachAccession',

@@ -72,6 +72,10 @@ describe('Experiments — wave-scoped metadata-link UI', () => {
       list: listExperiments,
       latestScans,
       attachAccession,
+      checkAttachSwitch: vi.fn().mockResolvedValue({
+        success: true,
+        data: { currentFile: null, scannedPlants: 0, missingPlants: [] },
+      }),
       listGraviMetadata,
       linkGraviMetadata,
       unlinkGraviMetadata,
