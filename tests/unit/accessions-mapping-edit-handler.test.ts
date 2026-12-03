@@ -53,6 +53,8 @@ const edit = (id: string, data: unknown) =>
 
 async function clean() {
   await prisma.scan.deleteMany();
+  await prisma.cylinderPlant.deleteMany();
+  await prisma.cylinderWave.deleteMany();
   await prisma.experiment.deleteMany();
   await prisma.plantAccessionMappings.deleteMany();
   await prisma.accessions.deleteMany();
@@ -183,6 +185,83 @@ describe('db:accessions:updateMapping', () => {
         })
       )?.plant_barcode
     ).toBe('STL-002');
+  });
+
+  it('refuses a barcode change while it, or the new barcode, has plant dates in a wave', async () => {
+    const { file, unscanned } = await setUp();
+    const experiment = await prisma.experiment.findFirstOrThrow({
+      where: { accession_id: file.id },
+    });
+    const wave = await prisma.cylinderWave.create({
+      data: {
+        experiment_id: experiment.id,
+        wave_number: 2,
+        dates_per_plant: true,
+      },
+    });
+    const datesFor = (plant_barcode: string) =>
+      prisma.cylinderPlant.create({
+        data: {
+          wave_id: wave.id,
+          plant_barcode,
+          germination_date: '2026-11-01',
+          uses_wave_dates: false,
+        },
+      });
+
+    await datesFor('STL-002');
+    expect((await edit(unscanned.id, { plant_barcode: 'STL-010' })).error).toBe(
+      "STL-002 already has dates in wave 2, so its barcode can't be changed."
+    );
+    // Even a change of letter case: plant dates are looked up by the exact barcode.
+    expect(
+      (await edit(unscanned.id, { plant_barcode: 'stl-002' })).success
+    ).toBe(false);
+    // Its accession can still be fixed.
+    expect((await edit(unscanned.id, { accession_name: 'Cvi' })).success).toBe(
+      true
+    );
+
+    await prisma.cylinderPlant.deleteMany();
+    await datesFor('STL-099');
+    expect((await edit(unscanned.id, { plant_barcode: 'stl-099' })).error).toBe(
+      "stl-099 already has dates in wave 2, so another plant can't take that barcode."
+    );
+    expect(
+      (
+        await prisma.plantAccessionMappings.findUnique({
+          where: { id: unscanned.id },
+        })
+      )?.plant_barcode
+    ).toBe('STL-002');
+  });
+
+  it("ignores plant dates in another file's experiment", async () => {
+    const { unscanned } = await setUp();
+    const other = await prisma.accessions.create({
+      data: { name: 'Other.xlsx' },
+    });
+    const otherExperiment = await prisma.experiment.create({
+      data: { name: 'Other', species: 'Soybean', accession_id: other.id },
+    });
+    const wave = await prisma.cylinderWave.create({
+      data: {
+        experiment_id: otherExperiment.id,
+        wave_number: 1,
+        dates_per_plant: true,
+      },
+    });
+    await prisma.cylinderPlant.create({
+      data: {
+        wave_id: wave.id,
+        plant_barcode: 'STL-002',
+        germination_date: '2026-11-01',
+        uses_wave_dates: false,
+      },
+    });
+    expect(
+      (await edit(unscanned.id, { plant_barcode: 'STL-010' })).success
+    ).toBe(true);
   });
 
   it('refuses malformed requests', async () => {

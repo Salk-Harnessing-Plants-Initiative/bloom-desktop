@@ -4,7 +4,8 @@
  * ignoring case, in an experiment that uses this file. That scan already saved the
  * accession name, so changing the row then would make the file disagree with it.
  * Edits follow the upload rules: barcode characters, nothing blank, and no barcode
- * twice in the same file, ignoring case.
+ * twice in the same file, ignoring case. A barcode also can't change while it, or the
+ * barcode it would become, has plant dates in a wave of an experiment using the file.
  */
 
 import type { IpcMain } from 'electron';
@@ -16,6 +17,19 @@ const SCANS_OF_BARCODE_SQL = `
 SELECT COUNT(*) AS "scans"
 FROM "Scan" s JOIN "Experiment" e ON e."id" = s."experiment_id"
 WHERE e."accession_id" = ? AND s."deleted" = 0 AND lower(s."plant_id") = lower(?)`;
+
+/**
+ * The first wave, in an experiment using a file, where a barcode has its own plant
+ * dates. In a wave whose dates are per plant they are set before the first scan, and
+ * they are keyed by barcode, so the barcode can't change once they exist.
+ */
+const WAVE_WITH_PLANT_DATES_SQL = `
+SELECT w."wave_number" AS "wave"
+FROM "CylinderPlant" p
+JOIN "CylinderWave" w ON w."id" = p."wave_id"
+JOIN "Experiment" e ON e."id" = w."experiment_id"
+WHERE e."accession_id" = ? AND lower(p."plant_barcode") = lower(?)
+ORDER BY w."wave_number" LIMIT 1`;
 
 /** Every scanned barcode of a file, lowercase. */
 const SCANNED_BARCODES_SQL = `
@@ -160,6 +174,28 @@ export async function updateAccessionMapping(
           )
         ) {
           throw new EditRefused(`${barcode} is already in this file.`);
+        }
+      }
+      if (barcode !== mapping.plant_barcode) {
+        const waveOf = async (b: string) => {
+          const [found] = await tx.$queryRawUnsafe<Array<{ wave: number }>>(
+            WAVE_WITH_PLANT_DATES_SQL,
+            mapping.accession_file_id,
+            b
+          );
+          return found ? Number(found.wave) : null;
+        };
+        const oldWave = await waveOf(mapping.plant_barcode);
+        if (oldWave !== null) {
+          throw new EditRefused(
+            `${mapping.plant_barcode} already has dates in wave ${oldWave}, so its barcode can't be changed.`
+          );
+        }
+        const newWave = await waveOf(barcode);
+        if (newWave !== null) {
+          throw new EditRefused(
+            `${barcode} already has dates in wave ${newWave}, so another plant can't take that barcode.`
+          );
         }
       }
       return tx.plantAccessionMappings.update({
