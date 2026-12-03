@@ -233,9 +233,11 @@ describe('AccessionFileUpload', () => {
       const sheetSelector = screen.getByTestId('sheet-selector');
       await userEvent.selectOptions(sheetSelector, 'Samples');
 
-      // New columns should appear
+      // New columns should appear (the preview starts again for the new sheet)
       await waitFor(() => {
-        expect(previewTable).toHaveTextContent('SampleCode');
+        expect(screen.getByTestId('preview-table')).toHaveTextContent(
+          'SampleCode'
+        );
       });
     });
   });

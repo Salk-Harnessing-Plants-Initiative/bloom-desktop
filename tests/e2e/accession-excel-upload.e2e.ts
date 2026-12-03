@@ -541,7 +541,7 @@ test.describe('Preview Table', () => {
     ).toBeVisible();
   });
 
-  test('should show every row of a large file, so all can be checked', async () => {
+  test('should show a large file 100 rows at a time', async () => {
     await navigateToAccessions();
 
     const fileInput = window.locator('input[type="file"]');
@@ -552,14 +552,20 @@ test.describe('Preview Table', () => {
       window.locator('[data-testid="plant-id-selector"]')
     ).toBeVisible({ timeout: 5000 });
 
-    // Preview table should exist
+    // Page 1 of 3 (large-batch has 250 rows)
     const previewTable = window.locator('[data-testid="preview-table"]');
     await expect(previewTable).toBeVisible();
-
-    // Should show first few rows
     await expect(window.getByText('PLANT-0001')).toBeVisible();
+    await expect(previewTable.getByText('PLANT-0100')).toBeAttached();
+    await expect(previewTable.getByText('PLANT-0101')).toHaveCount(0);
+    await expect(window.getByTestId('preview-range')).toHaveText(
+      'Rows 1–100 of 250'
+    );
 
-    // Every row is in the preview (large-batch has 250 rows).
+    await window
+      .getByTestId('preview-pager')
+      .getByRole('button', { name: 'Page 3' })
+      .click();
     await expect(previewTable.getByText('PLANT-0250')).toBeAttached();
   });
 
@@ -580,6 +586,103 @@ test.describe('Preview Table', () => {
     // Empty cells should not display "undefined" or "null"
     await expect(window.getByText('undefined')).not.toBeVisible();
     await expect(window.getByText('null')).not.toBeVisible();
+  });
+});
+
+test.describe('Upload Preview Pages', () => {
+  /** Writes a sheet to a new temp folder and opens it with Barcode and Line chosen. */
+  async function openSheet(name: string, rows: (string | number)[][]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bloom-upload-pages-'));
+    const file = path.join(dir, name);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Sheet1');
+    XLSX.writeFile(wb, file);
+
+    await navigateToAccessions();
+    await window.locator('input[type="file"]').setInputFiles(file);
+    await window
+      .locator('[data-testid="plant-id-selector"]')
+      .selectOption('Barcode');
+    await window
+      .locator('[data-testid="accession-selector"]')
+      .selectOption('Line');
+  }
+
+  test('should reach a problem on page 3 through its link, fix it there, and upload', async () => {
+    const rows: string[][] = [['Barcode', 'Line']];
+    for (let n = 2; n <= 251; n++) rows.push([`P-${n}`, 'Col-0']);
+    rows[230 - 1] = ['P-4', 'Ler']; // spreadsheet row 230 repeats row 4
+    await openSheet('Pages.xlsx', rows);
+
+    const problems = window.locator('[data-testid="upload-problems"]');
+    await expect(problems).toContainText(
+      'Plant barcode "P-4" appears more than once: rows 4 and 230.'
+    );
+    const pager = window.getByTestId('preview-pager');
+    await expect(
+      pager.getByRole('button', { name: 'Page 3, 1 row with problems' })
+    ).toBeVisible();
+    const upload = window.locator('[data-testid="upload-button"]');
+    await expect(upload).toBeDisabled();
+
+    await problems.getByRole('button', { name: 'Row 230' }).click();
+    await expect(window.getByTestId('preview-range')).toHaveText(
+      'Rows 201–250 of 250'
+    );
+    await expect(window.getByTestId('preview-row-230')).toHaveAttribute(
+      'data-highlighted',
+      'true'
+    );
+
+    await window.locator('[data-testid="cell-230-barcode"]').click();
+    const input = window.getByRole('textbox', {
+      name: 'Row 230 plant barcode',
+    });
+    await input.fill('P-230');
+    await input.press('Enter');
+    await expect(problems).toHaveCount(0);
+
+    await upload.click();
+    await expect(window.getByText(/done.*upload/i)).toBeVisible({
+      timeout: 10000,
+    });
+    expect(await prisma.plantAccessionMappings.count()).toBe(250);
+    expect(
+      await prisma.plantAccessionMappings.count({
+        where: { plant_barcode: 'P-230', accession_name: 'Ler' },
+      })
+    ).toBe(1);
+  });
+
+  test('should refuse blank rows until they are deleted, then upload the rest', async () => {
+    await openSheet('Blanks.xlsx', [
+      ['Barcode', 'Line'],
+      ['P-2', 'Col-0'],
+      ['', ''],
+      ['P-4', 'Ler'],
+      ['', ''],
+      ['P-6', 'Col-0'],
+    ]);
+
+    const problems = window.locator('[data-testid="upload-problems"]');
+    await expect(problems).toContainText(
+      'Rows 3 and 5 have an empty plant barcode or accession. Fix them in Excel and upload the file again.'
+    );
+    const upload = window.locator('[data-testid="upload-button"]');
+    await expect(upload).toBeDisabled();
+
+    await problems.getByRole('button', { name: 'Delete these rows' }).click();
+    await expect(problems).toHaveCount(0);
+    await expect(window.getByTestId('preview-row-4')).toBeVisible();
+
+    await upload.click();
+    await expect(window.getByText(/done.*upload/i)).toBeVisible({
+      timeout: 10000,
+    });
+    const saved = await prisma.plantAccessionMappings.findMany({
+      orderBy: { plant_barcode: 'asc' },
+    });
+    expect(saved.map((m) => m.plant_barcode)).toEqual(['P-2', 'P-4', 'P-6']);
   });
 });
 

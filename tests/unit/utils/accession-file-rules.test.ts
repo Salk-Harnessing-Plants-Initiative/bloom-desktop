@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   checkAccessionFile,
   describeRows,
+  FIRST_DATA_ROW,
   fileNameProblem,
   rowProblems,
   uploadableMappings,
@@ -25,6 +26,11 @@ describe('describeRows', () => {
     expect(describeRows([...Array(13)].map((_, i) => i + 2))).toBe(
       'rows 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 and 3 more'
     );
+  });
+
+  it('can start with a capital', () => {
+    expect(describeRows([4], true)).toBe('Row 4');
+    expect(describeRows([4, 5], true)).toBe('Rows 4 and 5');
   });
 });
 
@@ -75,13 +81,9 @@ describe('fileNameProblem', () => {
 });
 
 describe('rowProblems', () => {
-  it('passes a clean file, ignoring fully empty rows', () => {
+  it('passes a clean file', () => {
     expect(
-      rowProblems([
-        row(2, 'STL-001', 'Col-0'),
-        row(3, '', ''),
-        row(4, 'STL_002', 'Ler'),
-      ])
+      rowProblems([row(2, 'STL-001', 'Col-0'), row(4, 'STL_002', 'Ler')])
     ).toEqual([]);
   });
 
@@ -100,6 +102,9 @@ describe('rowProblems', () => {
         message:
           'Plant barcodes can only use letters, digits, - and _, or a scan could never match them: rows 2, 3, 4, 5 and 6.',
         rows: [2, 3, 4, 5, 6],
+        before:
+          'Plant barcodes can only use letters, digits, - and _, or a scan could never match them: ',
+        after: '.',
       },
     ]);
   });
@@ -117,35 +122,59 @@ describe('rowProblems', () => {
         message:
           'Plant barcode "STL-003" appears more than once: rows 4 and 9.',
         rows: [4, 9],
+        before: 'Plant barcode "STL-003" appears more than once: ',
+        after: '.',
       },
     ]);
   });
 
-  it('refuses half-filled rows, in either direction', () => {
+  it('refuses rows with an empty barcode, accession or both, fully empty rows included', () => {
     expect(
       rowProblems([
+        row(5, '', ''),
         row(7, 'STL-007', ''),
         row(8, '', 'Col-0'),
         row(9, 'STL-009', 'Ler'),
       ])
     ).toEqual([
       {
-        kind: 'half-filled',
+        kind: 'empty-cells',
         message:
-          'Each row needs both a plant barcode and an accession name: rows 7 and 8.',
-        rows: [7, 8],
+          'Rows 5, 7 and 8 have an empty plant barcode or accession. Fix them in Excel and upload the file again.',
+        rows: [5, 7, 8],
+        before: '',
+        after:
+          ' have an empty plant barcode or accession. Fix them in Excel and upload the file again.',
       },
     ]);
   });
 
-  it('treats surrounding spaces as empty, not as part of a barcode', () => {
-    expect(kinds([row(2, '  STL-001 ', ' Col-0 ')])).toEqual([]);
-    expect(kinds([row(2, '   ', 'Col-0')])).toEqual(['half-filled']);
+  it('says "Row 5 has" for one empty row', () => {
+    expect(rowProblems([row(5, '', ''), row(6, 'A', 'B')])[0].message).toBe(
+      'Row 5 has an empty plant barcode or accession. Fix them in Excel and upload the file again.'
+    );
   });
 
-  it('refuses a file with no complete rows', () => {
-    expect(kinds([row(2, '', '')])).toEqual(['no-rows']);
+  it('treats surrounding spaces as empty, not as part of a barcode', () => {
+    expect(kinds([row(2, '  STL-001 ', ' Col-0 ')])).toEqual([]);
+    expect(kinds([row(2, '   ', 'Col-0')])).toEqual(['empty-cells']);
+  });
+
+  it('refuses a file with no rows', () => {
     expect(kinds([])).toEqual(['no-rows']);
+  });
+
+  it('splits each row problem around its row list, for the page to link the rows', () => {
+    for (const p of rowProblems([
+      row(2, 'STL 1', 'Col-0'),
+      row(3, 'STL-2', 'Col-0'),
+      row(4, 'stl-2', 'Col-0'),
+      row(5, '', ''),
+    ])) {
+      const rows =
+        p.before === '' ? describeRows(p.rows, true) : describeRows(p.rows);
+      expect(`${p.before}${rows}${p.after}`).toBe(p.message);
+    }
   });
 });
 
@@ -162,9 +191,21 @@ describe('checkAccessionFile', () => {
 });
 
 describe('uploadableMappings', () => {
-  it('trims and drops fully empty rows', () => {
+  it('trims every row and keeps its spreadsheet row', () => {
     expect(
-      uploadableMappings([row(2, ' STL-001 ', ' Col-0 '), row(3, '', '')])
-    ).toEqual([{ plant_barcode: 'STL-001', accession_name: 'Col-0' }]);
+      uploadableMappings([
+        row(2, ' STL-001 ', ' Col-0 '),
+        row(4, 'STL-002', 'Ler'),
+      ])
+    ).toEqual([
+      { row: 2, plant_barcode: 'STL-001', accession_name: 'Col-0' },
+      { row: 4, plant_barcode: 'STL-002', accession_name: 'Ler' },
+    ]);
+  });
+});
+
+describe('FIRST_DATA_ROW', () => {
+  it('is the row under the header', () => {
+    expect(FIRST_DATA_ROW).toBe(2);
   });
 });

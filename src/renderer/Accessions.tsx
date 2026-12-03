@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AccessionList } from './components/AccessionList';
 import { AccessionFileUpload } from './components/AccessionFileUpload';
@@ -33,6 +33,11 @@ function newestFirst(a: Accession, b: Accession): number {
 
 export function Accessions() {
   const [accessions, setAccessions] = useState<Accession[]>([]);
+  // Kept between renders, so the upload form doesn't re-run its checks for nothing.
+  const accessionNames = useMemo(
+    () => accessions.map((a) => a.name),
+    [accessions]
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -211,7 +216,7 @@ export function Accessions() {
         <h2 className="text-xs font-bold mb-3">Upload Accession File</h2>
         <AccessionFileUpload
           onUploadComplete={fetchAccessions}
-          existingNames={accessions.map((a) => a.name)}
+          existingNames={accessionNames}
         />
       </section>
     </div>

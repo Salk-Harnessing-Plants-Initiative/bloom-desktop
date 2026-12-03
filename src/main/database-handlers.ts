@@ -9,7 +9,7 @@ import { ipcMain, BrowserWindow } from 'electron';
 import { accessionDeleteRefusal } from './accession-delete-guard';
 import { updateAccessionMapping } from './accession-mapping-edit';
 import {
-  accessionUploadRefusal,
+  checkAccessionUpload,
   type UploadedMapping,
 } from './accession-upload-check';
 import { getDatabase } from './database';
@@ -1951,31 +1951,28 @@ export function registerDatabaseHandlers(deps: {
       mappings: UploadedMapping[]
     ): Promise<DatabaseResponse> => {
       try {
-        // The upload's checks run again here, so nothing invalid is ever saved.
-        const refusal = await accessionUploadRefusal(
-          db,
-          accessionData,
-          mappings
-        );
-        if (refusal) return { success: false, error: refusal };
+        // The upload's checks run again here, so nothing invalid is ever saved, and
+        // exactly the checked rows are saved.
+        const checked = await checkAccessionUpload(db, accessionData, mappings);
+        if ('error' in checked) return { success: false, error: checked.error };
 
         // Create accession with plant mappings in atomic transaction
         const result = await db.$transaction(async (tx) => {
           const accession = await tx.accessions.create({
-            data: { name: accessionData.name.trim() },
+            data: { name: checked.name },
           });
 
           // Process mappings in batches of 100
           const batchSize = 100;
           let totalCreated = 0;
 
-          for (let i = 0; i < mappings.length; i += batchSize) {
-            const batch = mappings.slice(i, i + batchSize);
+          for (let i = 0; i < checked.mappings.length; i += batchSize) {
+            const batch = checked.mappings.slice(i, i + batchSize);
             await tx.plantAccessionMappings.createMany({
               data: batch.map((m) => ({
                 accession_file_id: accession.id,
-                plant_barcode: m.plant_barcode.trim(),
-                accession_name: m.accession_name?.trim() ?? null,
+                plant_barcode: m.plant_barcode,
+                accession_name: m.accession_name,
               })),
             });
             totalCreated += batch.length;
