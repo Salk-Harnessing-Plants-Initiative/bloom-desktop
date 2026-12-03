@@ -6,6 +6,8 @@
 
 import {
   checkAccessionFile,
+  FIRST_DATA_ROW,
+  uploadableMappings,
   type AccessionUploadRow,
 } from '../utils/accession-file-rules';
 
@@ -25,18 +27,25 @@ export interface UploadedMapping {
   row?: number;
 }
 
-/** Spreadsheet rows start under the header, which is row 1. */
-const FIRST_DATA_ROW = 2;
+/** Either why the upload can't be saved, or exactly what to save. */
+export type CheckedAccessionUpload =
+  | { error: string }
+  | { name: string; mappings: AccessionUploadRow[] };
 
-/** Why the upload can't be saved, every problem in one message; null if it can. */
-export async function accessionUploadRefusal(
+/**
+ * Checks an upload. A refusal names every problem in one message; otherwise the
+ * trimmed name and rows are returned, so the caller saves exactly what was checked.
+ */
+export async function checkAccessionUpload(
   db: AccessionUploadDbLike,
   accessionData: unknown,
   mappings: unknown
-): Promise<string | null> {
+): Promise<CheckedAccessionUpload> {
   const name = (accessionData as { name?: unknown } | null)?.name;
-  if (typeof name !== 'string') return 'The file name must be text.';
-  if (!Array.isArray(mappings)) return 'The plant mappings must be a list.';
+  if (typeof name !== 'string') return { error: 'The file name must be text.' };
+  if (!Array.isArray(mappings)) {
+    return { error: 'The plant mappings must be a list.' };
+  }
   const rows: AccessionUploadRow[] = [];
   for (const [i, m] of mappings.entries()) {
     const mapping = m as Partial<UploadedMapping> | null;
@@ -45,7 +54,10 @@ export async function accessionUploadRefusal(
       (mapping.accession_name != null &&
         typeof mapping.accession_name !== 'string')
     ) {
-      return 'Each plant mapping needs a text plant barcode and accession name.';
+      return {
+        error:
+          'Each plant mapping needs a text plant barcode and accession name.',
+      };
     }
     rows.push({
       row: typeof mapping.row === 'number' ? mapping.row : i + FIRST_DATA_ROW,
@@ -59,7 +71,8 @@ export async function accessionUploadRefusal(
     rows,
     existingNames: existing.map((a) => a.name),
   });
-  return problems.length === 0
-    ? null
-    : problems.map((p) => p.message).join(' ');
+  if (problems.length > 0) {
+    return { error: problems.map((p) => p.message).join(' ') };
+  }
+  return { name: name.trim(), mappings: uploadableMappings(rows) };
 }

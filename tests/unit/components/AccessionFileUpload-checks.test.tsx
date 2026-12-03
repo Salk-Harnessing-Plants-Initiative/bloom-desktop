@@ -4,11 +4,15 @@
  * and fixing a cell or the file name in place is what gets uploaded.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import * as XLSX from 'xlsx';
-import { AccessionFileUpload } from '../../../src/renderer/components/AccessionFileUpload';
+import { SUCCESS_PAUSE_MS } from '../../../src/renderer/components/AccessionFileUpload';
+import {
+  openUpload,
+  problemList,
+  uploadButton,
+} from './accession-upload-helpers';
 
 let createWithMappings: ReturnType<typeof vi.fn>;
 
@@ -21,35 +25,12 @@ beforeEach(() => {
   (global.window as any).electron.database.accessions = { createWithMappings };
 });
 
-function excel(name: string, rows: string[][]): File {
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Sheet1');
-  return new File([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], name, {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
-}
-
-async function open(
+const open = async (
   name: string,
   rows: string[][],
   existingNames: string[] = []
-) {
-  const user = userEvent.setup();
-  render(
-    <AccessionFileUpload
-      onUploadComplete={vi.fn()}
-      existingNames={existingNames}
-    />
-  );
-  await user.upload(screen.getByTestId('file-input'), excel(name, rows));
-  await screen.findByTestId('plant-id-selector');
-  await user.selectOptions(screen.getByTestId('plant-id-selector'), 'Barcode');
-  await user.selectOptions(screen.getByTestId('accession-selector'), 'Line');
-  return user;
-}
-
-const uploadButton = () => screen.getByTestId('upload-button');
-const problems = () => screen.queryByTestId('upload-problems');
+) => (await openUpload(name, rows, existingNames)).user;
+const problems = problemList;
 
 describe('AccessionFileUpload checks', () => {
   it('marks a barcode a scan could never match, holds Upload, and uploads the fixed cell', async () => {
@@ -59,7 +40,7 @@ describe('AccessionFileUpload checks', () => {
       ['STL 002', 'Col-0'],
     ]);
     expect(problems()).toHaveTextContent(
-      'Plant barcodes can only use letters, digits, - and _, or a scan could never match them: row 3.'
+      'Row 3: barcode can only use letters, digits, - and _.'
     );
     const cell = screen.getByTestId('cell-3-barcode');
     expect(cell).toHaveAttribute('title', 'Only letters, digits, - and _');
@@ -118,7 +99,7 @@ describe('AccessionFileUpload checks', () => {
     expect(uploadButton()).toBeDisabled();
   });
 
-  it('lists duplicate barcodes and half-filled rows, ignoring empty rows', async () => {
+  it('lists duplicate barcodes, blank rows and missing accessions apart', async () => {
     await open('Mixed.xlsx', [
       ['Barcode', 'Line'],
       ['STL-001', 'Col-0'],
@@ -126,15 +107,19 @@ describe('AccessionFileUpload checks', () => {
       ['', ''],
       ['STL-004', ''],
     ]);
+    expect(problems()).toHaveTextContent('Row 4: blank row.');
+    expect(problems()).toHaveTextContent('Row 5: missing accession.');
     expect(problems()).toHaveTextContent(
-      'Each row needs both a plant barcode and an accession name: row 5.'
-    );
-    expect(problems()).toHaveTextContent(
-      'Plant barcode "STL-001" appears more than once: rows 2 and 3.'
+      'Rows 2 and 3: duplicate barcode "STL-001".'
     );
     expect(screen.getByTestId('cell-5-accession')).toHaveAttribute(
       'title',
-      'Needs both a plant barcode and an accession name'
+      'Missing'
+    );
+    expect(screen.getByTestId('cell-5-barcode')).not.toHaveAttribute('title');
+    expect(screen.getByTestId('cell-4-barcode')).toHaveAttribute(
+      'title',
+      'Blank row'
     );
     expect(uploadButton()).toBeDisabled();
   });
@@ -163,9 +148,77 @@ describe('AccessionFileUpload checks', () => {
     expect(await screen.findByText('Done uploading!')).toBeInTheDocument();
     expect(uploadButton()).toBeDisabled();
     expect(screen.getByTestId('upload-file-name')).toBeDisabled();
+    expect(screen.getByTestId('file-input')).toBeDisabled();
+    expect(screen.getByTestId('plant-id-selector')).toBeDisabled();
+    expect(screen.getByTestId('accession-selector')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Delete row 2' })).toBeDisabled();
     await user.click(uploadButton());
     expect(createWithMappings).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Done uploading!')).toBeInTheDocument();
+  });
+
+  it('locks the sheet picker during "Done uploading!"', async () => {
+    const wb = XLSX.utils.book_new();
+    for (const name of ['Plants', 'Notes']) {
+      XLSX.utils.book_append_sheet(
+        wb,
+        XLSX.utils.aoa_to_sheet([
+          ['Barcode', 'Line'],
+          ['STL-001', 'Col-0'],
+        ]),
+        name
+      );
+    }
+    const file = new File(
+      [XLSX.write(wb, { type: 'array', bookType: 'xlsx' })],
+      'STL_soy.xlsx',
+      {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }
+    );
+    const { user } = await openUpload('unused.xlsx', [], [], vi.fn(), file);
+    expect(screen.getByTestId('sheet-selector')).toBeEnabled();
+    await user.click(uploadButton());
+    await screen.findByText('Done uploading!');
+    expect(screen.getByTestId('sheet-selector')).toBeDisabled();
+  });
+
+  it('refreshes the list once "Done uploading!" has shown', async () => {
+    const onUploadComplete = vi.fn();
+    const { user } = await openUpload(
+      'STL_soy.xlsx',
+      [
+        ['Barcode', 'Line'],
+        ['STL-001', 'Col-0'],
+      ],
+      [],
+      onUploadComplete
+    );
+    await user.click(uploadButton());
+    await screen.findByText('Done uploading!');
+    expect(onUploadComplete).not.toHaveBeenCalled();
+    await waitFor(() => expect(onUploadComplete).toHaveBeenCalledTimes(1), {
+      timeout: SUCCESS_PAUSE_MS + 1000,
+    });
+    expect(screen.queryByTestId('preview-table')).not.toBeInTheDocument();
+  });
+
+  it('does nothing if the page is left during "Done uploading!"', async () => {
+    const onUploadComplete = vi.fn();
+    const { user, unmount } = await openUpload(
+      'STL_soy.xlsx',
+      [
+        ['Barcode', 'Line'],
+        ['STL-001', 'Col-0'],
+      ],
+      [],
+      onUploadComplete
+    );
+    await user.click(uploadButton());
+    await screen.findByText('Done uploading!');
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, SUCCESS_PAUSE_MS + 200));
+    expect(onUploadComplete).not.toHaveBeenCalled();
   });
 
   it("shows the main process's refusal", async () => {

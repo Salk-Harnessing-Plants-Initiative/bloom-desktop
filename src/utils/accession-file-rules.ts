@@ -7,9 +7,13 @@
  *   typed or scanned barcode to exactly these characters, so any other barcode could
  *   never be matched by a scan;
  * - no plant barcode appears twice, ignoring case, as Capture Scan compares them;
- * - no row has a barcode without an accession name, or the reverse. Fully empty rows
- *   are ignored.
+ * - no row is blank, or has only a barcode or only an accession name, so nothing is
+ *   skipped without the user knowing. Blank rows are listed apart, as they can be
+ *   deleted together; a half-filled row is a real plant to fix.
  */
+
+/** Spreadsheet rows start under the header, which is row 1. */
+export const FIRST_DATA_ROW = 2;
 
 /** A row as the spreadsheet numbers it (the header is row 1). */
 export interface AccessionUploadRow {
@@ -23,7 +27,9 @@ export type AccessionFileProblemKind =
   | 'duplicate-file'
   | 'barcode-characters'
   | 'duplicate-barcode'
-  | 'half-filled'
+  | 'blank-rows'
+  | 'missing-accession'
+  | 'missing-barcode'
   | 'no-rows';
 
 export interface AccessionFileProblem {
@@ -31,6 +37,11 @@ export interface AccessionFileProblem {
   message: string;
   /** The spreadsheet rows at fault; empty for file-level problems. */
   rows: number[];
+  /**
+   * For row problems, the message's text after its row list, so the page can show the
+   * row numbers as links: the message is `describeRows(rows, true) + after`.
+   */
+  after?: string;
 }
 
 /** Exactly what Capture Scan's barcode cleaning can produce. */
@@ -40,13 +51,45 @@ const FILE_NAME_PATTERN = /^[A-Za-z0-9_-]+\.xlsx?$/i;
 /** How many row numbers a message lists before "and N more". */
 export const MAX_ROWS_LISTED = 10;
 
-/** "row 4", "rows 4 and 5", "rows 4, 5, 6 and 12 more". */
-export function describeRows(rows: readonly number[]): string {
-  if (rows.length === 1) return `row ${rows[0]}`;
+/**
+ * A row list in pieces: text, and the row numbers as numbers, so the page can draw
+ * each number as a link. `["Rows ", 4, ", ", 5, " and ", 9]`.
+ */
+export function rowListParts(
+  rows: readonly number[],
+  capital = false
+): Array<string | number> {
+  const word = rows.length === 1 ? 'row' : 'rows';
+  const lead = capital ? word[0].toUpperCase() + word.slice(1) : word;
   const shown = rows.slice(0, MAX_ROWS_LISTED);
   const more = rows.length - shown.length;
-  if (more > 0) return `rows ${shown.join(', ')} and ${more} more`;
-  return `rows ${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`;
+  const parts: Array<string | number> = [`${lead} `];
+  shown.forEach((row, i) => {
+    if (i > 0)
+      parts.push(more === 0 && i === shown.length - 1 ? ' and ' : ', ');
+    parts.push(row);
+  });
+  if (more > 0) parts.push(` and ${more} more`);
+  return parts;
+}
+
+/** "row 4", "rows 4 and 5", "rows 4, 5, 6 and 12 more"; "Row 4" with `capital`. */
+export function describeRows(rows: readonly number[], capital = false): string {
+  return rowListParts(rows, capital).join('');
+}
+
+/** A row problem whose message is its rows, then `after`: "Rows 4 and 9: …". */
+function rowProblem(
+  kind: AccessionFileProblemKind,
+  rows: number[],
+  after: string
+): AccessionFileProblem {
+  return {
+    kind,
+    message: describeRows(rows, true) + after,
+    rows,
+    after,
+  };
 }
 
 export function fileNameProblem(
@@ -76,66 +119,82 @@ export function fileNameProblem(
   return null;
 }
 
-const isEmpty = (r: AccessionUploadRow) =>
-  r.plant_barcode.trim() === '' && r.accession_name.trim() === '';
+const isBlank = (value: string) => value.trim() === '';
 
-/** Row problems, in a fixed order: half-filled, bad characters, duplicates. */
+/**
+ * Row problems, in a fixed order: blank rows, missing accessions, missing barcodes,
+ * bad characters, duplicates.
+ */
 export function rowProblems(
   rows: readonly AccessionUploadRow[]
 ): AccessionFileProblem[] {
   const problems: AccessionFileProblem[] = [];
-  const filled = rows.filter((r) => !isEmpty(r));
 
-  const halfFilled = filled
-    .filter(
-      (r) => r.plant_barcode.trim() === '' || r.accession_name.trim() === ''
-    )
-    .map((r) => r.row);
-  if (halfFilled.length > 0) {
-    problems.push({
-      kind: 'half-filled',
-      message: `Each row needs both a plant barcode and an accession name: ${describeRows(halfFilled)}.`,
-      rows: halfFilled,
-    });
+  // Blank rows are kept apart from half-filled ones: a blank row is safe to delete,
+  // a row with only a barcode or only an accession is a real plant to fix.
+  const rowsWhere = (test: (r: AccessionUploadRow) => boolean) =>
+    rows.filter(test).map((r) => r.row);
+  const blank = rowsWhere(
+    (r) => isBlank(r.plant_barcode) && isBlank(r.accession_name)
+  );
+  if (blank.length > 0) {
+    const what = blank.length === 1 ? 'blank row' : 'blank rows';
+    problems.push(rowProblem('blank-rows', blank, `: ${what}.`));
+  }
+  const noAccession = rowsWhere(
+    (r) => !isBlank(r.plant_barcode) && isBlank(r.accession_name)
+  );
+  if (noAccession.length > 0) {
+    problems.push(
+      rowProblem('missing-accession', noAccession, ': missing accession.')
+    );
+  }
+  const noBarcode = rowsWhere(
+    (r) => isBlank(r.plant_barcode) && !isBlank(r.accession_name)
+  );
+  if (noBarcode.length > 0) {
+    problems.push(
+      rowProblem('missing-barcode', noBarcode, ': missing barcode.')
+    );
   }
 
-  const badBarcodes = filled
+  const badBarcodes = rows
     .filter((r) => {
       const barcode = r.plant_barcode.trim();
       return barcode !== '' && !BARCODE_PATTERN.test(barcode);
     })
     .map((r) => r.row);
   if (badBarcodes.length > 0) {
-    problems.push({
-      kind: 'barcode-characters',
-      message: `Plant barcodes can only use letters, digits, - and _, or a scan could never match them: ${describeRows(badBarcodes)}.`,
-      rows: badBarcodes,
-    });
+    problems.push(
+      rowProblem(
+        'barcode-characters',
+        badBarcodes,
+        ': barcode can only use letters, digits, - and _.'
+      )
+    );
   }
 
-  const byBarcode = new Map<string, number[]>();
-  for (const r of filled) {
+  const byBarcode = new Map<string, AccessionUploadRow[]>();
+  for (const r of rows) {
     const key = r.plant_barcode.trim().toLowerCase();
     if (key === '') continue;
-    byBarcode.set(key, [...(byBarcode.get(key) ?? []), r.row]);
+    byBarcode.set(key, [...(byBarcode.get(key) ?? []), r]);
   }
-  for (const [, rowsWithIt] of byBarcode) {
-    if (rowsWithIt.length < 2) continue;
-    const barcode = filled
-      .find((r) => r.row === rowsWithIt[0])!
-      .plant_barcode.trim();
-    problems.push({
-      kind: 'duplicate-barcode',
-      message: `Plant barcode "${barcode}" appears more than once: ${describeRows(rowsWithIt)}.`,
-      rows: rowsWithIt,
-    });
+  for (const [, withIt] of byBarcode) {
+    if (withIt.length < 2) continue;
+    problems.push(
+      rowProblem(
+        'duplicate-barcode',
+        withIt.map((r) => r.row),
+        `: duplicate barcode "${withIt[0].plant_barcode.trim()}".`
+      )
+    );
   }
 
-  if (filled.length === 0) {
+  if (rows.length === 0) {
     problems.push({
       kind: 'no-rows',
-      message:
-        'The file has no rows with both a plant barcode and an accession name.',
+      message: 'No rows to upload.',
       rows: [],
     });
   }
@@ -152,14 +211,13 @@ export function checkAccessionFile(upload: {
   return [...(nameProblem ? [nameProblem] : []), ...rowProblems(upload.rows)];
 }
 
-/** The rows to save: trimmed, without fully empty ones. Call after a clean check. */
+/** The rows to save, trimmed, each with its spreadsheet row. Call after a clean check. */
 export function uploadableMappings(
   rows: readonly AccessionUploadRow[]
-): Array<{ plant_barcode: string; accession_name: string }> {
-  return rows
-    .filter((r) => !isEmpty(r))
-    .map((r) => ({
-      plant_barcode: r.plant_barcode.trim(),
-      accession_name: r.accession_name.trim(),
-    }));
+): AccessionUploadRow[] {
+  return rows.map((r) => ({
+    row: r.row,
+    plant_barcode: r.plant_barcode.trim(),
+    accession_name: r.accession_name.trim(),
+  }));
 }

@@ -77,7 +77,19 @@ describe('db:accessions:createWithMappings', () => {
       { plant_barcode: 'STL 002', accession_name: 'Col-0', row: 3 },
     ]);
     expect(result.success).toBe(false);
-    expect(result.error).toContain('row 3');
+    expect(result.error).toContain('Row 3: barcode can only use');
+    expect(await prisma.accessions.count()).toBe(0);
+    expect(await prisma.plantAccessionMappings.count()).toBe(0);
+  });
+
+  it('refuses a fully empty row, naming it, and saves nothing', async () => {
+    const result = await upload('STL_soy.xlsx', [
+      { plant_barcode: 'STL-001', accession_name: 'Col-0', row: 2 },
+      { plant_barcode: '', accession_name: '', row: 3 },
+      { plant_barcode: 'STL-002', accession_name: 'Ler', row: 4 },
+    ]);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Row 3: blank row.');
     expect(await prisma.accessions.count()).toBe(0);
     expect(await prisma.plantAccessionMappings.count()).toBe(0);
   });

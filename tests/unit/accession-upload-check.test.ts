@@ -3,7 +3,15 @@
  * upload rules, before anything is saved.
  */
 import { describe, it, expect, vi } from 'vitest';
-import { accessionUploadRefusal } from '../../src/main/accession-upload-check';
+import { checkAccessionUpload } from '../../src/main/accession-upload-check';
+
+/** The refusal message, or null when the upload can be saved. */
+const accessionUploadRefusal = async (
+  ...args: Parameters<typeof checkAccessionUpload>
+) => {
+  const result = await checkAccessionUpload(...args);
+  return 'error' in result ? result.error : null;
+};
 
 const dbWithNames = (...names: string[]) => ({
   accessions: {
@@ -38,8 +46,8 @@ describe('accessionUploadRefusal', () => {
     );
     expect(refusal).toBe(
       'The file name "STL soy.xlsx" can\'t contain spaces. Use letters, digits, - and _, ending in .xlsx or .xls. ' +
-        'Each row needs both a plant barcode and an accession name: row 7. ' +
-        'Plant barcodes can only use letters, digits, - and _, or a scan could never match them: row 4.'
+        'Row 7: missing accession. ' +
+        'Row 4: barcode can only use letters, digits, - and _.'
     );
   });
 
@@ -49,9 +57,7 @@ describe('accessionUploadRefusal', () => {
       { name: 'STL_soy.xlsx' },
       [good[0], { plant_barcode: 'stl-001', accession_name: 'Ler' }]
     );
-    expect(refusal).toBe(
-      'Plant barcode "STL-001" appears more than once: rows 2 and 3.'
-    );
+    expect(refusal).toBe('Rows 2 and 3: duplicate barcode "STL-001".');
   });
 
   it('refuses a file name already in the app, ignoring case', async () => {
@@ -62,6 +68,30 @@ describe('accessionUploadRefusal', () => {
         good
       )
     ).toContain('"STL_Soy.xlsx" already exists');
+  });
+
+  it('refuses a fully empty row instead of skipping it', async () => {
+    expect(
+      await accessionUploadRefusal(dbWithNames(), { name: 'STL_soy.xlsx' }, [
+        good[0],
+        { plant_barcode: ' ', accession_name: '', row: 9 },
+      ])
+    ).toBe('Row 9: blank row.');
+  });
+
+  it('returns the checked rows to save: trimmed, numbered, with the trimmed name', async () => {
+    expect(
+      await checkAccessionUpload(dbWithNames(), { name: ' STL_soy.xlsx ' }, [
+        { plant_barcode: ' STL-001 ', accession_name: ' Col-0 ', row: 4 },
+        { plant_barcode: 'STL-002', accession_name: 'Ler' },
+      ])
+    ).toEqual({
+      name: 'STL_soy.xlsx',
+      mappings: [
+        { row: 4, plant_barcode: 'STL-001', accession_name: 'Col-0' },
+        { row: 3, plant_barcode: 'STL-002', accession_name: 'Ler' },
+      ],
+    });
   });
 
   it('refuses malformed input without reading', async () => {

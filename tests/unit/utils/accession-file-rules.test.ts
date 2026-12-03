@@ -2,7 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
   checkAccessionFile,
   describeRows,
+  FIRST_DATA_ROW,
   fileNameProblem,
+  rowListParts,
   rowProblems,
   uploadableMappings,
   type AccessionUploadRow,
@@ -24,6 +26,28 @@ describe('describeRows', () => {
     expect(describeRows([4, 5, 9])).toBe('rows 4, 5 and 9');
     expect(describeRows([...Array(13)].map((_, i) => i + 2))).toBe(
       'rows 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 and 3 more'
+    );
+  });
+
+  it('can start with a capital', () => {
+    expect(describeRows([4], true)).toBe('Row 4');
+    expect(describeRows([4, 5], true)).toBe('Rows 4 and 5');
+  });
+});
+
+describe('rowListParts', () => {
+  it('gives the row numbers as numbers, between the text', () => {
+    expect(rowListParts([4, 5, 9], true)).toEqual([
+      'Rows ',
+      4,
+      ', ',
+      5,
+      ' and ',
+      9,
+    ]);
+    expect(rowListParts([7])).toEqual(['row ', 7]);
+    expect(rowListParts([...Array(12)].map((_, i) => i + 2)).at(-1)).toBe(
+      ' and 2 more'
     );
   });
 });
@@ -75,13 +99,9 @@ describe('fileNameProblem', () => {
 });
 
 describe('rowProblems', () => {
-  it('passes a clean file, ignoring fully empty rows', () => {
+  it('passes a clean file', () => {
     expect(
-      rowProblems([
-        row(2, 'STL-001', 'Col-0'),
-        row(3, '', ''),
-        row(4, 'STL_002', 'Ler'),
-      ])
+      rowProblems([row(2, 'STL-001', 'Col-0'), row(4, 'STL_002', 'Ler')])
     ).toEqual([]);
   });
 
@@ -98,8 +118,9 @@ describe('rowProblems', () => {
       {
         kind: 'barcode-characters',
         message:
-          'Plant barcodes can only use letters, digits, - and _, or a scan could never match them: rows 2, 3, 4, 5 and 6.',
+          'Rows 2, 3, 4, 5 and 6: barcode can only use letters, digits, - and _.',
         rows: [2, 3, 4, 5, 6],
+        after: ': barcode can only use letters, digits, - and _.',
       },
     ]);
   });
@@ -114,38 +135,73 @@ describe('rowProblems', () => {
     ).toEqual([
       {
         kind: 'duplicate-barcode',
-        message:
-          'Plant barcode "STL-003" appears more than once: rows 4 and 9.',
+        message: 'Rows 4 and 9: duplicate barcode "STL-003".',
         rows: [4, 9],
+        after: ': duplicate barcode "STL-003".',
       },
     ]);
   });
 
-  it('refuses half-filled rows, in either direction', () => {
+  it('keeps blank rows, missing accessions and missing barcodes apart', () => {
     expect(
       rowProblems([
+        row(5, '', ''),
+        row(6, ' ', ''),
         row(7, 'STL-007', ''),
         row(8, '', 'Col-0'),
         row(9, 'STL-009', 'Ler'),
       ])
     ).toEqual([
       {
-        kind: 'half-filled',
-        message:
-          'Each row needs both a plant barcode and an accession name: rows 7 and 8.',
-        rows: [7, 8],
+        kind: 'blank-rows',
+        message: 'Rows 5 and 6: blank rows.',
+        rows: [5, 6],
+        after: ': blank rows.',
+      },
+      {
+        kind: 'missing-accession',
+        message: 'Row 7: missing accession.',
+        rows: [7],
+        after: ': missing accession.',
+      },
+      {
+        kind: 'missing-barcode',
+        message: 'Row 8: missing barcode.',
+        rows: [8],
+        after: ': missing barcode.',
       },
     ]);
   });
 
-  it('treats surrounding spaces as empty, not as part of a barcode', () => {
-    expect(kinds([row(2, '  STL-001 ', ' Col-0 ')])).toEqual([]);
-    expect(kinds([row(2, '   ', 'Col-0')])).toEqual(['half-filled']);
+  it('says "blank row" for one blank row', () => {
+    expect(rowProblems([row(5, '', ''), row(6, 'A', 'B')])[0].message).toBe(
+      'Row 5: blank row.'
+    );
   });
 
-  it('refuses a file with no complete rows', () => {
-    expect(kinds([row(2, '', '')])).toEqual(['no-rows']);
+  it('treats surrounding spaces as empty, not as part of a barcode', () => {
+    expect(kinds([row(2, '  STL-001 ', ' Col-0 ')])).toEqual([]);
+    expect(kinds([row(2, '   ', 'Col-0')])).toEqual(['missing-barcode']);
+    expect(kinds([row(2, 'STL-001', '  ')])).toEqual(['missing-accession']);
+  });
+
+  it('refuses a file with no rows', () => {
     expect(kinds([])).toEqual(['no-rows']);
+  });
+
+  it('splits each row problem around its row list, for the page to link the rows', () => {
+    const problems = rowProblems([
+      row(2, 'STL 1', 'Col-0'),
+      row(3, 'STL-2', 'Col-0'),
+      row(4, 'stl-2', 'Col-0'),
+      row(5, '', ''),
+      row(6, 'STL-6', ''),
+      row(7, '', 'Col-0'),
+    ]);
+    expect(problems).toHaveLength(5);
+    for (const p of problems) {
+      expect(describeRows(p.rows, true) + p.after).toBe(p.message);
+    }
   });
 });
 
@@ -162,9 +218,21 @@ describe('checkAccessionFile', () => {
 });
 
 describe('uploadableMappings', () => {
-  it('trims and drops fully empty rows', () => {
+  it('trims every row and keeps its spreadsheet row', () => {
     expect(
-      uploadableMappings([row(2, ' STL-001 ', ' Col-0 '), row(3, '', '')])
-    ).toEqual([{ plant_barcode: 'STL-001', accession_name: 'Col-0' }]);
+      uploadableMappings([
+        row(2, ' STL-001 ', ' Col-0 '),
+        row(4, 'STL-002', 'Ler'),
+      ])
+    ).toEqual([
+      { row: 2, plant_barcode: 'STL-001', accession_name: 'Col-0' },
+      { row: 4, plant_barcode: 'STL-002', accession_name: 'Ler' },
+    ]);
+  });
+});
+
+describe('FIRST_DATA_ROW', () => {
+  it('is the row under the header', () => {
+    expect(FIRST_DATA_ROW).toBe(2);
   });
 });

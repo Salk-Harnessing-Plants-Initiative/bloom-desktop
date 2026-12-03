@@ -541,28 +541,6 @@ test.describe('Preview Table', () => {
     ).toBeVisible();
   });
 
-  test('should show every row of a large file, so all can be checked', async () => {
-    await navigateToAccessions();
-
-    const fileInput = window.locator('input[type="file"]');
-    await fileInput.setInputFiles(LARGE_BATCH_FILE);
-
-    // Wait for parsing
-    await expect(
-      window.locator('[data-testid="plant-id-selector"]')
-    ).toBeVisible({ timeout: 5000 });
-
-    // Preview table should exist
-    const previewTable = window.locator('[data-testid="preview-table"]');
-    await expect(previewTable).toBeVisible();
-
-    // Should show first few rows
-    await expect(window.getByText('PLANT-0001')).toBeVisible();
-
-    // Every row is in the preview (large-batch has 250 rows).
-    await expect(previewTable.getByText('PLANT-0250')).toBeAttached();
-  });
-
   test('should handle empty cells gracefully', async () => {
     await navigateToAccessions();
 
@@ -613,7 +591,7 @@ test.describe('Upload Checks', () => {
       .selectOption('Line');
 
     const problems = window.locator('[data-testid="upload-problems"]');
-    await expect(problems).toContainText('row 3');
+    await expect(problems).toContainText('Row 3');
     const upload = window.locator('[data-testid="upload-button"]');
     await expect(upload).toBeDisabled();
 

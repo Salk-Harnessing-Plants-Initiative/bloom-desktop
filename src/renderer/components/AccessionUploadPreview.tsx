@@ -1,59 +1,71 @@
 /**
- * The upload preview: every row of the sheet, the chosen Plant ID and Accession columns
- * highlighted and editable in place, cells with a problem outlined in red with the
- * reason, and the problems listed above. Edits change only what is uploaded, not the
- * Excel file on disk.
+ * The upload preview: the sheet in pages of 100 rows with the pager above, the chosen
+ * Plant ID and Accession columns highlighted and editable in place, cells with a
+ * problem outlined in red with the reason, and the problems listed above with links to
+ * their rows. Rows can be deleted. Edits and deletes change only what is uploaded, not
+ * the Excel file. Every row is checked, whatever page is shown.
  */
 
-import { useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { SheetRow } from '../../types/accession-upload';
 import {
   type AccessionFileProblem,
   type AccessionFileProblemKind,
 } from '../../utils/accession-file-rules';
+import { AccessionPreviewPager } from './AccessionPreviewPager';
+import { AccessionPreviewRow, columnClass } from './AccessionPreviewRow';
+import { AccessionUploadProblems } from './AccessionUploadProblems';
 
-/** Spreadsheet rows start under the header, which is row 1. */
-const FIRST_DATA_ROW = 2;
+const ROWS_PER_PAGE = 100;
 
 interface AccessionUploadPreviewProps {
   columns: string[];
-  data: string[][];
+  data: SheetRow[];
   /** Index of the chosen Plant ID column, or -1. */
   plantIdIndex: number;
   /** Index of the chosen Accession column, or -1. */
   accessionIndex: number;
   problems: AccessionFileProblem[];
-  onEditCell: (rowIndex: number, colIndex: number, value: string) => void;
+  onEditCell: (row: number, colIndex: number, value: string) => void;
+  onDeleteRows: (rows: number[]) => void;
   disabled?: boolean;
 }
 
 /** Why a barcode or accession cell is marked, by problem kind. */
 const CELL_REASON: Partial<Record<AccessionFileProblemKind, string>> = {
   'barcode-characters': 'Only letters, digits, - and _',
-  'duplicate-barcode': 'Appears more than once',
-  'half-filled': 'Needs both a plant barcode and an accession name',
+  'duplicate-barcode': 'Duplicate barcode',
+  'blank-rows': 'Blank row',
+  'missing-accession': 'Missing',
+  'missing-barcode': 'Missing',
 };
 
-/** Spreadsheet row → reason, for the barcode and the accession cells. */
-function cellReasons(
-  problems: AccessionFileProblem[],
-  data: string[][],
-  plantIdIndex: number,
-  accessionIndex: number
-) {
+/** Which cells a problem marks: the barcode, the accession, or both. */
+const MARKS: Partial<
+  Record<AccessionFileProblemKind, { barcode: boolean; accession: boolean }>
+> = {
+  'blank-rows': { barcode: true, accession: true },
+  'missing-accession': { barcode: false, accession: true },
+};
+
+/**
+ * Spreadsheet row → reason, for the barcode and the accession cells. A cell with two
+ * problems (bad characters and a duplicate) gives both: "…; Duplicate barcode".
+ */
+function cellReasons(problems: AccessionFileProblem[]) {
   const barcode = new Map<number, string>();
   const accession = new Map<number, string>();
+  const add = (cells: Map<number, string>, row: number, reason: string) => {
+    const before = cells.get(row);
+    cells.set(row, before ? `${before}; ${reason}` : reason);
+  };
   for (const p of problems) {
     const reason = CELL_REASON[p.kind];
     if (!reason) continue;
+    const marks = MARKS[p.kind] ?? { barcode: true, accession: false };
     for (const row of p.rows) {
-      if (p.kind !== 'half-filled') {
-        barcode.set(row, reason);
-        continue;
-      }
-      // Mark whichever of the two is empty.
-      const cells = data[row - FIRST_DATA_ROW] ?? [];
-      if (!(cells[plantIdIndex] ?? '').trim()) barcode.set(row, reason);
-      if (!(cells[accessionIndex] ?? '').trim()) accession.set(row, reason);
+      if (marks.barcode) add(barcode, row, reason);
+      if (marks.accession) add(accession, row, reason);
     }
   }
   return { barcode, accession };
@@ -66,63 +78,125 @@ export function AccessionUploadPreview({
   accessionIndex,
   problems,
   onEditCell,
+  onDeleteRows,
   disabled = false,
 }: AccessionUploadPreviewProps) {
+  const [page, setPage] = useState(0);
   const [editing, setEditing] = useState<{ row: number; col: number } | null>(
     null
   );
-  const [draft, setDraft] = useState('');
-  const reasons = cellReasons(problems, data, plantIdIndex, accessionIndex);
+  // The row last opened from a problem link, and a count of those clicks, so a second
+  // click on the same link scrolls back to it.
+  const [jumpedTo, setJumpedTo] = useState<{ row: number; n: number } | null>(
+    null
+  );
+  const tableRef = useRef<HTMLDivElement>(null);
 
-  const columnClass = (col: number) =>
-    col === plantIdIndex
-      ? 'bg-green-200'
-      : col === accessionIndex
-        ? 'bg-lime-200'
-        : '';
+  const pageCount = Math.max(1, Math.ceil(data.length / ROWS_PER_PAGE));
+  // A delete can empty the last page; show the one before.
+  const current = Math.min(page, pageCount - 1);
+
+  const indexByRow = useMemo(
+    () => new Map(data.map((r, i) => [r.row, i])),
+    [data]
+  );
+  const reasons = useMemo(() => cellReasons(problems), [problems]);
+  const problemRows = useMemo(
+    () => new Set(problems.flatMap((p) => p.rows)),
+    [problems]
+  );
+  // The highlight goes once the row has no problem left, however it was fixed, and
+  // doesn't come back if the row breaks again: only a link click highlights a row.
+  const highlighted =
+    jumpedTo && problemRows.has(jumpedTo.row) ? jumpedTo.row : null;
+  useEffect(() => {
+    if (jumpedTo && !problemRows.has(jumpedTo.row)) setJumpedTo(null);
+  }, [jumpedTo, problemRows]);
+  const problemsByPage = useMemo(() => {
+    const byPage = new Map<number, number>();
+    for (const row of problemRows) {
+      const index = indexByRow.get(row);
+      if (index === undefined) continue;
+      const p = Math.floor(index / ROWS_PER_PAGE);
+      byPage.set(p, (byPage.get(p) ?? 0) + 1);
+    }
+    return byPage;
+  }, [problemRows, indexByRow]);
+
+  const startEdit = useCallback(
+    (row: number, col: number) => setEditing({ row, col }),
+    []
+  );
+  const commit = useCallback(
+    (row: number, col: number, value: string | null) => {
+      setEditing(null);
+      if (value === null) return;
+      onEditCell(row, col, value);
+    },
+    [onEditCell]
+  );
+  const deleteRow = useCallback(
+    (row: number) => onDeleteRows([row]),
+    [onDeleteRows]
+  );
+  const jump = (row: number) => {
+    const index = indexByRow.get(row);
+    if (index === undefined) return;
+    setPage(Math.floor(index / ROWS_PER_PAGE));
+    setJumpedTo((j) => ({ row, n: (j?.n ?? 0) + 1 }));
+  };
+
+  // Every page opens at its first row. Declared before the jump below, so a link to a
+  // row on another page still ends at that row.
+  useEffect(() => {
+    if (tableRef.current) tableRef.current.scrollTop = 0;
+  }, [current]);
+
+  // Scroll to the row on every link click, also a second click on the same row.
+  useEffect(() => {
+    if (!jumpedTo) return;
+    tableRef.current
+      ?.querySelector(`[data-testid="preview-row-${jumpedTo.row}"]`)
+      ?.scrollIntoView?.({ block: 'center' });
+  }, [jumpedTo]);
+
   const columnLabel = (col: number) =>
     col === plantIdIndex
       ? '🌱 Plant ID'
       : col === accessionIndex
         ? '🏷️ Accession'
         : null;
-  const editable = (col: number) =>
-    !disabled && (col === plantIdIndex || col === accessionIndex);
-
-  const startEdit = (row: number, col: number) => {
-    setEditing({ row, col });
-    setDraft(data[row]?.[col] ?? '');
-  };
-  const finishEdit = (save: boolean) => {
-    if (editing && save) onEditCell(editing.row, editing.col, draft);
-    setEditing(null);
-  };
+  const pageRows = data.slice(
+    current * ROWS_PER_PAGE,
+    (current + 1) * ROWS_PER_PAGE
+  );
 
   return (
     <div className="space-y-3">
-      {problems.length > 0 && (
-        <div
-          className="rounded-md border border-red-200 bg-red-50 p-3"
-          data-testid="upload-problems"
-        >
-          <p className="mb-1 text-sm font-medium text-red-700">
-            Fix these before uploading. You can edit the highlighted cells
-            below:
-          </p>
-          <ul className="list-disc space-y-0.5 pl-5 text-sm text-red-700">
-            {problems.map((p) => (
-              <li key={p.kind + p.message}>{p.message}</li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <AccessionUploadProblems
+        problems={problems}
+        onJump={jump}
+        onDeleteRows={onDeleteRows}
+        disabled={disabled}
+      />
 
+      <AccessionPreviewPager
+        page={current}
+        pageCount={pageCount}
+        rowsPerPage={ROWS_PER_PAGE}
+        totalRows={data.length}
+        problemsByPage={problemsByPage}
+        onPage={setPage}
+      />
+      {/* A box sized to the window, so both scrollbars stay in view on a wide sheet and
+          the column headings stay at the top. */}
       <div
+        ref={tableRef}
         data-testid="preview-table"
-        className="max-h-96 overflow-auto rounded-md border border-gray-200"
+        className="max-h-[70vh] overflow-auto rounded-md border border-gray-200"
       >
         <table className="min-w-full text-sm">
-          <thead className="sticky top-0 bg-gray-100">
+          <thead className="sticky top-0 z-10 bg-gray-100">
             <tr>
               <th className="border-b px-2 py-2 text-left text-xs font-medium text-gray-500">
                 Row
@@ -132,7 +206,7 @@ export function AccessionUploadPreview({
                 return (
                   <th
                     key={colIndex}
-                    className={`border-b px-3 py-2 text-left font-medium text-gray-700 ${columnClass(colIndex)}`}
+                    className={`border-b px-3 py-2 text-left font-medium text-gray-700 ${columnClass(colIndex, plantIdIndex, accessionIndex)}`}
                   >
                     {col}
                     {label && (
@@ -141,76 +215,46 @@ export function AccessionUploadPreview({
                   </th>
                 );
               })}
+              <th className="border-b px-2 py-2">
+                <span className="sr-only">Delete</span>
+              </th>
             </tr>
           </thead>
           <tbody>
-            {data.map((cells, rowIndex) => {
-              const row = rowIndex + FIRST_DATA_ROW;
-              return (
-                <tr key={rowIndex} className="even:bg-gray-50">
-                  <td className="border-b border-gray-100 px-2 py-2 text-xs text-gray-500">
-                    {row}
-                  </td>
-                  {columns.map((_, colIndex) => {
-                    const reason =
-                      colIndex === plantIdIndex
-                        ? reasons.barcode.get(row)
-                        : colIndex === accessionIndex
-                          ? reasons.accession.get(row)
-                          : undefined;
-                    const isEditing =
-                      editing?.row === rowIndex && editing.col === colIndex;
-                    return (
-                      <td
-                        key={colIndex}
-                        title={reason}
-                        data-testid={
-                          editable(colIndex)
-                            ? `cell-${row}-${colIndex === plantIdIndex ? 'barcode' : 'accession'}`
-                            : undefined
-                        }
-                        onClick={() =>
-                          editable(colIndex) &&
-                          !isEditing &&
-                          startEdit(rowIndex, colIndex)
-                        }
-                        className={`border-b border-gray-100 px-3 py-2 ${columnClass(colIndex)} ${
-                          reason
-                            ? 'outline outline-2 -outline-offset-2 outline-red-500'
-                            : ''
-                        } ${editable(colIndex) ? 'cursor-text' : ''}`}
-                      >
-                        {isEditing ? (
-                          <input
-                            autoFocus
-                            aria-label={`Row ${row} ${colIndex === plantIdIndex ? 'plant barcode' : 'accession'}`}
-                            value={draft}
-                            onChange={(e) => setDraft(e.target.value)}
-                            onBlur={() => finishEdit(true)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') finishEdit(true);
-                              if (e.key === 'Escape') finishEdit(false);
-                            }}
-                            className="w-full rounded border border-gray-300 px-1 py-0.5 text-sm"
-                          />
-                        ) : (
-                          cells[colIndex] || ''
-                        )}
-                      </td>
-                    );
-                  })}
-                </tr>
-              );
-            })}
+            {pageRows.map((sheetRow) => (
+              <AccessionPreviewRow
+                key={sheetRow.row}
+                sheetRow={sheetRow}
+                columnCount={columns.length}
+                plantIdIndex={plantIdIndex}
+                accessionIndex={accessionIndex}
+                barcodeReason={reasons.barcode.get(sheetRow.row)}
+                accessionReason={reasons.accession.get(sheetRow.row)}
+                editingCol={editing?.row === sheetRow.row ? editing.col : null}
+                highlighted={highlighted === sheetRow.row}
+                disabled={disabled}
+                onStartEdit={startEdit}
+                onCommit={commit}
+                onDelete={deleteRow}
+              />
+            ))}
           </tbody>
         </table>
       </div>
-      <p className="text-xs text-gray-500">
-        Showing all {data.length} rows. Click a Plant ID or Accession cell to
-        fix it; your edits are uploaded, the Excel file is not changed. Keep
-        barcode columns formatted as Text in Excel so leading zeros aren&apos;t
-        lost.
-      </p>
+      <ul
+        data-testid="preview-help"
+        className="space-y-0.5 text-xs text-gray-500"
+      >
+        <li>
+          Click a Plant ID or Accession cell to fix it, or × to leave a row out.
+        </li>
+        <li>Your edits are uploaded; the Excel file is not changed.</li>
+        <li>To start over, press Cancel and choose the file again.</li>
+        <li>
+          Keep barcode columns formatted as Text in Excel so leading zeros
+          aren&apos;t lost.
+        </li>
+      </ul>
     </div>
   );
 }
