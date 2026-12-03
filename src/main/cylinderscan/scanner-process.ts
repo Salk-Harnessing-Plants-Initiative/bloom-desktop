@@ -15,7 +15,10 @@ import type {
   ScannerStatus,
   ScanProgress,
 } from '../../types/scanner';
-import { writeMetadataJson } from './scan-metadata-json';
+import {
+  markMetadataScanFailed,
+  writeMetadataJson,
+} from './scan-metadata-json';
 import {
   plantAgeError,
   plantForScan,
@@ -23,6 +26,30 @@ import {
 } from '../cylinder-plant-scan';
 import type { CylinderWaveDbLike } from '../cylinder-wave-db';
 import type { ImageStatus } from '../../types/database';
+
+/** A frame file Python saves: NNN.png, 1-indexed. */
+const FRAME_FILE_PATTERN = /^\d+\.png$/;
+
+/**
+ * Marks the scan's metadata.json as a failed scan, if one was written, with the frame
+ * files actually in the folder: Python's own count stays 0 if saving one frame fails,
+ * and it may still be saving after a timeout. A failure to mark it is only logged:
+ * users see the scan's own error.
+ */
+function markScanFailed(metadataDir: string | null, error: string): void {
+  if (!metadataDir) return;
+  try {
+    const framesCaptured = fs
+      .readdirSync(metadataDir)
+      .filter((file) => FRAME_FILE_PATTERN.test(file)).length;
+    markMetadataScanFailed(metadataDir, { error, framesCaptured });
+  } catch (error) {
+    console.error(
+      "[Scanner] Couldn't mark metadata.json as a failed scan:",
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+  }
+}
 
 /**
  * Scanner process manager for coordinated scanning operations.
@@ -129,12 +156,14 @@ export class ScannerProcess extends EventEmitter {
     this.progressEvents = [];
 
     // Write metadata.json BEFORE scan command so metadata travels with images
+    let metadataDir: string | null = null;
     if (this.currentSettings?.metadata && this.currentSettings?.output_path) {
       try {
         writeMetadataJson(
           this.currentSettings.output_path,
           this.currentSettings
         );
+        metadataDir = this.currentSettings.output_path;
         console.log(
           '[Scanner] metadata.json written to:',
           this.currentSettings.output_path
@@ -145,10 +174,21 @@ export class ScannerProcess extends EventEmitter {
       }
     }
 
-    const result = await this.pythonProcess.sendCommand({
-      command: 'scanner',
-      action: 'scan',
-    });
+    let result: ScanResult;
+    try {
+      result = await this.pythonProcess.sendCommand({
+        command: 'scanner',
+        action: 'scan',
+      });
+    } catch (error) {
+      // Python stopped, or the command timed out or failed: the scan didn't
+      // complete and isn't saved to the database (#287).
+      markScanFailed(
+        metadataDir,
+        error instanceof Error ? error.message : 'Unknown error'
+      );
+      throw error;
+    }
 
     if (result.success) {
       // Save to database if metadata was provided
@@ -172,8 +212,9 @@ export class ScannerProcess extends EventEmitter {
       }
 
       this.emit('complete', result);
-    } else if (result.error) {
-      this.emit('error', result.error);
+    } else {
+      markScanFailed(metadataDir, result.error || 'Scan failed');
+      if (result.error) this.emit('error', result.error);
     }
 
     return result;

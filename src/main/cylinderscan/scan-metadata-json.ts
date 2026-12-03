@@ -52,6 +52,15 @@ export interface ScanMetadataJson {
    * field directly, since legacy files predate it.
    */
   deleted?: boolean;
+  /**
+   * Set to true when the scan didn't complete after this file was written, and wasn't
+   * saved to the database (#287). Absent means not failed — use isScanMetadataFailed().
+   */
+  scan_failed?: boolean;
+  /** The frame files (NNN.png) in the folder when a failed scan was marked. */
+  frames_captured?: number;
+  /** Why a failed scan failed. */
+  scan_error?: string;
 }
 
 /**
@@ -60,6 +69,20 @@ export interface ScanMetadataJson {
  */
 export function isScanMetadataDeleted(json: ScanMetadataJson): boolean {
   return json.deleted === true;
+}
+
+/** Why a scan failed, and the frame files it left. */
+export interface ScanFailure {
+  error: string;
+  framesCaptured?: number;
+}
+
+/**
+ * Returns whether a scan's metadata marks it as failed. Treats an absent
+ * `scan_failed` key (successful scans, and older files) as `false`.
+ */
+export function isScanMetadataFailed(json: ScanMetadataJson): boolean {
+  return json.scan_failed === true;
 }
 
 /**
@@ -178,4 +201,25 @@ export function markMetadataDeleted(outputDir: string): void {
     fs.readFileSync(finalPath, 'utf-8')
   );
   atomicWriteJson(finalPath, { ...existing, deleted: true });
+}
+
+/**
+ * Marks an existing metadata.json as a failed scan (#287), preserving all other
+ * fields. Nothing in the folder is deleted. Throws if metadata.json doesn't exist
+ * at `outputDir`; callers log that rather than replace the scan's own error.
+ */
+export function markMetadataScanFailed(
+  outputDir: string,
+  failure: ScanFailure
+): void {
+  const finalPath = path.join(outputDir, 'metadata.json');
+  const existing: ScanMetadataJson = JSON.parse(
+    fs.readFileSync(finalPath, 'utf-8')
+  );
+  const marked: ScanMetadataJson = { ...existing, scan_failed: true };
+  if (failure.framesCaptured !== undefined) {
+    marked.frames_captured = failure.framesCaptured;
+  }
+  marked.scan_error = failure.error;
+  atomicWriteJson(finalPath, marked);
 }
