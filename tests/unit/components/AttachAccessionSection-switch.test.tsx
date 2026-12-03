@@ -130,12 +130,30 @@ describe('AttachAccessionSection: switching an experiment to another file', () =
     ).not.toBeInTheDocument();
   });
 
-  it('attaches at once when the experiment has no file, or already uses this one', async () => {
+  it('attaches at once when the experiment has no file', async () => {
     checkAttachSwitch.mockResolvedValue({
       success: true,
       data: { currentFile: null, scannedPlants: 0, missingPlants: [] },
     });
     await chooseAndAttach();
+    await waitFor(() =>
+      expect(attachAccession).toHaveBeenCalledWith('exp-1', 'acc-2')
+    );
+    expect(
+      screen.queryByTestId('attach-switch-warning')
+    ).not.toBeInTheDocument();
+  });
+
+  it('attaches at once, with no warning, when the experiment already uses the chosen file', async () => {
+    checkAttachSwitch.mockResolvedValue({
+      success: true,
+      data: {
+        currentFile: { id: 'acc-2', name: 'STL_soy_v2.xlsx' },
+        scannedPlants: 48,
+        missingPlants: [],
+      },
+    });
+    await chooseAndAttach('acc-2');
     await waitFor(() =>
       expect(attachAccession).toHaveBeenCalledWith('exp-1', 'acc-2')
     );

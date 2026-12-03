@@ -107,6 +107,43 @@ describe('checkAttachSwitch', () => {
     });
   });
 
+  it('ignores case both ways: a lowercase scan matches an uppercase barcode in the new file', async () => {
+    const current = await file('STL_soy.xlsx', ['STL-004']);
+    const next = await file('STL_soy_v2.xlsx', ['STL-004']);
+    const experiment = await prisma.experiment.create({
+      data: { name: 'STL Soy', species: 'Soybean', accession_id: current.id },
+    });
+    await scan(experiment.id, 'stl-004');
+
+    const result = await checkAttachSwitch(
+      { db: prisma },
+      experiment.id,
+      next.id
+    );
+    expect(result.data).toMatchObject({ scannedPlants: 1, missingPlants: [] });
+  });
+
+  it("counts only the chosen experiment's scans, not other experiments'", async () => {
+    const current = await file('STL_soy.xlsx', ['STL-001', 'STL-002']);
+    const next = await file('STL_soy_v2.xlsx', ['STL-001', 'STL-002']);
+    const experiment = await prisma.experiment.create({
+      data: { name: 'STL Soy', species: 'Soybean', accession_id: current.id },
+    });
+    const other = await prisma.experiment.create({
+      data: { name: 'KCS Lines', species: 'Soybean', accession_id: current.id },
+    });
+    await scan(experiment.id, 'STL-001');
+    await scan(experiment.id, 'STL-002');
+    await scan(other.id, 'KCS-009'); // not in the new file, but another experiment's
+
+    const result = await checkAttachSwitch(
+      { db: prisma },
+      experiment.id,
+      next.id
+    );
+    expect(result.data).toMatchObject({ scannedPlants: 2, missingPlants: [] });
+  });
+
   it('has no current file for an experiment without one', async () => {
     const next = await file('STL_soy.xlsx', ['STL-001']);
     const experiment = await prisma.experiment.create({
