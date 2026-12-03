@@ -28,7 +28,9 @@ export async function openUpload(
   name: string,
   rows: string[][],
   existingNames: string[] = [],
-  onUploadComplete = vi.fn()
+  onUploadComplete = vi.fn(),
+  /** A ready-made file instead of one built from `name` and `rows`. */
+  file?: File
 ) {
   const user = userEvent.setup();
   const view = render(
@@ -37,7 +39,10 @@ export async function openUpload(
       existingNames={existingNames}
     />
   );
-  await user.upload(screen.getByTestId('file-input'), excel(name, rows));
+  await user.upload(
+    screen.getByTestId('file-input'),
+    file ?? excel(name, rows)
+  );
   await screen.findByTestId('plant-id-selector');
   await user.selectOptions(screen.getByTestId('plant-id-selector'), 'Barcode');
   await user.selectOptions(screen.getByTestId('accession-selector'), 'Line');

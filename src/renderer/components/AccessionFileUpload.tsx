@@ -20,7 +20,8 @@ import { AccessionColumnPickers } from './AccessionColumnPickers';
 import { AccessionUploadPreview } from './AccessionUploadPreview';
 import type { SheetRow } from '../../types/accession-upload';
 import {
-  checkAccessionFile,
+  fileNameProblem,
+  rowProblems,
   FIRST_DATA_ROW,
   uploadableMappings,
   type AccessionUploadRow,
@@ -28,7 +29,7 @@ import {
 
 const MAX_FILE_SIZE = 15 * 1024 * 1024; // 15MB
 /** How long "Done uploading!" stays before the form resets. */
-const SUCCESS_PAUSE_MS = 1500;
+export const SUCCESS_PAUSE_MS = 1500;
 
 interface AccessionFileUploadProps {
   onUploadComplete: () => void;
@@ -101,12 +102,18 @@ export function AccessionFileUpload({
         : [],
     [columnsChosen, data, plantIdIndex, accessionIndex]
   );
+  // Checked apart, so typing in the file name doesn't check every row again.
+  const nameProblem = useMemo(
+    () => fileNameProblem(uploadName, existingNames),
+    [uploadName, existingNames]
+  );
+  const rowProblemList = useMemo(() => rowProblems(rows), [rows]);
   const problems = useMemo(
     () =>
       columnsChosen
-        ? checkAccessionFile({ fileName: uploadName, rows, existingNames })
+        ? [...(nameProblem ? [nameProblem] : []), ...rowProblemList]
         : [],
-    [columnsChosen, uploadName, rows, existingNames]
+    [columnsChosen, nameProblem, rowProblemList]
   );
 
   const isUploadDisabled = !columnsChosen || problems.length > 0;

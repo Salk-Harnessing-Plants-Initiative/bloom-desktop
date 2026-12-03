@@ -4,6 +4,7 @@ import {
   describeRows,
   FIRST_DATA_ROW,
   fileNameProblem,
+  rowListParts,
   rowProblems,
   uploadableMappings,
   type AccessionUploadRow,
@@ -31,6 +32,23 @@ describe('describeRows', () => {
   it('can start with a capital', () => {
     expect(describeRows([4], true)).toBe('Row 4');
     expect(describeRows([4, 5], true)).toBe('Rows 4 and 5');
+  });
+});
+
+describe('rowListParts', () => {
+  it('gives the row numbers as numbers, between the text', () => {
+    expect(rowListParts([4, 5, 9], true)).toEqual([
+      'Rows ',
+      4,
+      ', ',
+      5,
+      ' and ',
+      9,
+    ]);
+    expect(rowListParts([7])).toEqual(['row ', 7]);
+    expect(rowListParts([...Array(12)].map((_, i) => i + 2)).at(-1)).toBe(
+      ' and 2 more'
+    );
   });
 });
 
@@ -102,7 +120,6 @@ describe('rowProblems', () => {
         message:
           'Rows 2, 3, 4, 5 and 6: barcode can only use letters, digits, - and _.',
         rows: [2, 3, 4, 5, 6],
-        before: '',
         after: ': barcode can only use letters, digits, - and _.',
       },
     ]);
@@ -120,7 +137,6 @@ describe('rowProblems', () => {
         kind: 'duplicate-barcode',
         message: 'Rows 4 and 9: duplicate barcode "STL-003".',
         rows: [4, 9],
-        before: '',
         after: ': duplicate barcode "STL-003".',
       },
     ]);
@@ -140,21 +156,18 @@ describe('rowProblems', () => {
         kind: 'blank-rows',
         message: 'Rows 5 and 6: blank rows.',
         rows: [5, 6],
-        before: '',
         after: ': blank rows.',
       },
       {
         kind: 'missing-accession',
         message: 'Row 7: missing accession.',
         rows: [7],
-        before: '',
         after: ': missing accession.',
       },
       {
         kind: 'missing-barcode',
         message: 'Row 8: missing barcode.',
         rows: [8],
-        before: '',
         after: ': missing barcode.',
       },
     ]);
@@ -187,9 +200,7 @@ describe('rowProblems', () => {
     ]);
     expect(problems).toHaveLength(5);
     for (const p of problems) {
-      const rows =
-        p.before === '' ? describeRows(p.rows, true) : describeRows(p.rows);
-      expect(`${p.before}${rows}${p.after}`).toBe(p.message);
+      expect(describeRows(p.rows, true) + p.after).toBe(p.message);
     }
   });
 });

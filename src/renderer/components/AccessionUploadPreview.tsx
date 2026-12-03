@@ -16,7 +16,7 @@ import { AccessionPreviewPager } from './AccessionPreviewPager';
 import { AccessionPreviewRow, columnClass } from './AccessionPreviewRow';
 import { AccessionUploadProblems } from './AccessionUploadProblems';
 
-export const ROWS_PER_PAGE = 100;
+const ROWS_PER_PAGE = 100;
 
 interface AccessionUploadPreviewProps {
   columns: string[];
@@ -48,17 +48,24 @@ const MARKS: Partial<
   'missing-accession': { barcode: false, accession: true },
 };
 
-/** Spreadsheet row → reason, for the barcode and the accession cells. */
+/**
+ * Spreadsheet row → reason, for the barcode and the accession cells. A cell with two
+ * problems (bad characters and a duplicate) gives both: "…; Duplicate barcode".
+ */
 function cellReasons(problems: AccessionFileProblem[]) {
   const barcode = new Map<number, string>();
   const accession = new Map<number, string>();
+  const add = (cells: Map<number, string>, row: number, reason: string) => {
+    const before = cells.get(row);
+    cells.set(row, before ? `${before}; ${reason}` : reason);
+  };
   for (const p of problems) {
     const reason = CELL_REASON[p.kind];
     if (!reason) continue;
     const marks = MARKS[p.kind] ?? { barcode: true, accession: false };
     for (const row of p.rows) {
-      if (marks.barcode) barcode.set(row, reason);
-      if (marks.accession) accession.set(row, reason);
+      if (marks.barcode) add(barcode, row, reason);
+      if (marks.accession) add(accession, row, reason);
     }
   }
   return { barcode, accession };
@@ -78,7 +85,11 @@ export function AccessionUploadPreview({
   const [editing, setEditing] = useState<{ row: number; col: number } | null>(
     null
   );
-  const [highlighted, setHighlighted] = useState<number | null>(null);
+  // The row last opened from a problem link, and a count of those clicks, so a second
+  // click on the same link scrolls back to it.
+  const [jumpedTo, setJumpedTo] = useState<{ row: number; n: number } | null>(
+    null
+  );
   const tableRef = useRef<HTMLDivElement>(null);
 
   const pageCount = Math.max(1, Math.ceil(data.length / ROWS_PER_PAGE));
@@ -90,17 +101,23 @@ export function AccessionUploadPreview({
     [data]
   );
   const reasons = useMemo(() => cellReasons(problems), [problems]);
+  const problemRows = useMemo(
+    () => new Set(problems.flatMap((p) => p.rows)),
+    [problems]
+  );
+  // The highlight goes once the row has no problem left, however it was fixed.
+  const highlighted =
+    jumpedTo && problemRows.has(jumpedTo.row) ? jumpedTo.row : null;
   const problemsByPage = useMemo(() => {
-    const rows = new Set(problems.flatMap((p) => p.rows));
     const byPage = new Map<number, number>();
-    for (const row of rows) {
+    for (const row of problemRows) {
       const index = indexByRow.get(row);
       if (index === undefined) continue;
       const p = Math.floor(index / ROWS_PER_PAGE);
       byPage.set(p, (byPage.get(p) ?? 0) + 1);
     }
     return byPage;
-  }, [problems, indexByRow]);
+  }, [problemRows, indexByRow]);
 
   const startEdit = useCallback(
     (row: number, col: number) => setEditing({ row, col }),
@@ -111,7 +128,6 @@ export function AccessionUploadPreview({
       setEditing(null);
       if (value === null) return;
       onEditCell(row, col, value);
-      setHighlighted((h) => (h === row ? null : h));
     },
     [onEditCell]
   );
@@ -123,15 +139,16 @@ export function AccessionUploadPreview({
     const index = indexByRow.get(row);
     if (index === undefined) return;
     setPage(Math.floor(index / ROWS_PER_PAGE));
-    setHighlighted(row);
+    setJumpedTo((j) => ({ row, n: (j?.n ?? 0) + 1 }));
   };
 
+  // Scroll to the row on every link click, also a second click on the same row.
   useEffect(() => {
-    if (highlighted === null) return;
+    if (!jumpedTo) return;
     tableRef.current
-      ?.querySelector(`[data-testid="preview-row-${highlighted}"]`)
+      ?.querySelector(`[data-testid="preview-row-${jumpedTo.row}"]`)
       ?.scrollIntoView?.({ block: 'center' });
-  }, [highlighted, current]);
+  }, [jumpedTo]);
 
   const columnLabel = (col: number) =>
     col === plantIdIndex

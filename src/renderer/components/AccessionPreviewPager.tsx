@@ -50,7 +50,7 @@ export function AccessionPreviewPager({
   problemsByPage,
   onPage,
 }: AccessionPreviewPagerProps) {
-  const first = totalRows === 0 ? 0 : page * rowsPerPage + 1;
+  const first = page * rowsPerPage + 1;
   const last = Math.min(totalRows, (page + 1) * rowsPerPage);
   const navClass =
     'rounded border border-gray-300 px-2 py-0.5 text-xs disabled:cursor-not-allowed disabled:opacity-40';
@@ -60,9 +60,11 @@ export function AccessionPreviewPager({
       data-testid="preview-pager"
       className="flex flex-wrap items-center gap-1 text-xs text-gray-600"
     >
-      <span data-testid="preview-range" className="mr-2">
-        Rows {format(first)}–{format(last)} of {format(totalRows)}
-      </span>
+      {totalRows > 0 && (
+        <span data-testid="preview-range" className="mr-2">
+          Rows {format(first)}–{format(last)} of {format(totalRows)}
+        </span>
+      )}
       {pageCount > 1 && (
         <>
           <button

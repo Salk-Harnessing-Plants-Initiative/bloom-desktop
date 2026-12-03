@@ -6,6 +6,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
+import * as XLSX from 'xlsx';
+import { SUCCESS_PAUSE_MS } from '../../../src/renderer/components/AccessionFileUpload';
 import {
   openUpload,
   problemList,
@@ -29,8 +31,6 @@ const open = async (
   existingNames: string[] = []
 ) => (await openUpload(name, rows, existingNames)).user;
 const problems = problemList;
-/** How long "Done uploading!" stays before the form resets. */
-const SUCCESS_PAUSE_MS = 1500;
 
 describe('AccessionFileUpload checks', () => {
   it('marks a barcode a scan could never match, holds Upload, and uploads the fixed cell', async () => {
@@ -155,6 +155,52 @@ describe('AccessionFileUpload checks', () => {
     await user.click(uploadButton());
     expect(createWithMappings).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Done uploading!')).toBeInTheDocument();
+  });
+
+  it('locks the sheet picker during "Done uploading!"', async () => {
+    const wb = XLSX.utils.book_new();
+    for (const name of ['Plants', 'Notes']) {
+      XLSX.utils.book_append_sheet(
+        wb,
+        XLSX.utils.aoa_to_sheet([
+          ['Barcode', 'Line'],
+          ['STL-001', 'Col-0'],
+        ]),
+        name
+      );
+    }
+    const file = new File(
+      [XLSX.write(wb, { type: 'array', bookType: 'xlsx' })],
+      'STL_soy.xlsx',
+      {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      }
+    );
+    const { user } = await openUpload('unused.xlsx', [], [], vi.fn(), file);
+    expect(screen.getByTestId('sheet-selector')).toBeEnabled();
+    await user.click(uploadButton());
+    await screen.findByText('Done uploading!');
+    expect(screen.getByTestId('sheet-selector')).toBeDisabled();
+  });
+
+  it('refreshes the list once "Done uploading!" has shown', async () => {
+    const onUploadComplete = vi.fn();
+    const { user } = await openUpload(
+      'STL_soy.xlsx',
+      [
+        ['Barcode', 'Line'],
+        ['STL-001', 'Col-0'],
+      ],
+      [],
+      onUploadComplete
+    );
+    await user.click(uploadButton());
+    await screen.findByText('Done uploading!');
+    expect(onUploadComplete).not.toHaveBeenCalled();
+    await waitFor(() => expect(onUploadComplete).toHaveBeenCalledTimes(1), {
+      timeout: SUCCESS_PAUSE_MS + 1000,
+    });
+    expect(screen.queryByTestId('preview-table')).not.toBeInTheDocument();
   });
 
   it('does nothing if the page is left during "Done uploading!"', async () => {

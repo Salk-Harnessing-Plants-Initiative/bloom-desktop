@@ -38,11 +38,9 @@ export interface AccessionFileProblem {
   /** The spreadsheet rows at fault; empty for file-level problems. */
   rows: number[];
   /**
-   * For row problems, the message's text before and after its row list, so the page
-   * can show the row numbers as links: `before + describeRows(rows) + after`, with a
-   * capital "Row" when `before` is empty.
+   * For row problems, the message's text after its row list, so the page can show the
+   * row numbers as links: the message is `describeRows(rows, true) + after`.
    */
-  before?: string;
   after?: string;
 }
 
@@ -53,15 +51,31 @@ const FILE_NAME_PATTERN = /^[A-Za-z0-9_-]+\.xlsx?$/i;
 /** How many row numbers a message lists before "and N more". */
 export const MAX_ROWS_LISTED = 10;
 
-/** "row 4", "rows 4 and 5", "rows 4, 5, 6 and 12 more"; "Row 4" with `capital`. */
-export function describeRows(rows: readonly number[], capital = false): string {
+/**
+ * A row list in pieces: text, and the row numbers as numbers, so the page can draw
+ * each number as a link. `["Rows ", 4, ", ", 5, " and ", 9]`.
+ */
+export function rowListParts(
+  rows: readonly number[],
+  capital = false
+): Array<string | number> {
   const word = rows.length === 1 ? 'row' : 'rows';
   const lead = capital ? word[0].toUpperCase() + word.slice(1) : word;
-  if (rows.length === 1) return `${lead} ${rows[0]}`;
   const shown = rows.slice(0, MAX_ROWS_LISTED);
   const more = rows.length - shown.length;
-  if (more > 0) return `${lead} ${shown.join(', ')} and ${more} more`;
-  return `${lead} ${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`;
+  const parts: Array<string | number> = [`${lead} `];
+  shown.forEach((row, i) => {
+    if (i > 0)
+      parts.push(more === 0 && i === shown.length - 1 ? ' and ' : ', ');
+    parts.push(row);
+  });
+  if (more > 0) parts.push(` and ${more} more`);
+  return parts;
+}
+
+/** "row 4", "rows 4 and 5", "rows 4, 5, 6 and 12 more"; "Row 4" with `capital`. */
+export function describeRows(rows: readonly number[], capital = false): string {
+  return rowListParts(rows, capital).join('');
 }
 
 /** A row problem whose message is its rows, then `after`: "Rows 4 and 9: …". */
@@ -74,7 +88,6 @@ function rowProblem(
     kind,
     message: describeRows(rows, true) + after,
     rows,
-    before: '',
     after,
   };
 }

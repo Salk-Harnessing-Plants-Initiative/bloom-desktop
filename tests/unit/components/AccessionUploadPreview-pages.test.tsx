@@ -69,10 +69,10 @@ describe('Accession upload preview pages', () => {
   });
 
   it('has no page buttons for 100 rows or fewer', async () => {
-    await openUpload('P.xlsx', plantRows(40));
-    expect(shown()).toHaveTextContent('Rows 1–40 of 40');
+    await openUpload('P.xlsx', plantRows(100));
+    expect(shown()).toHaveTextContent('Rows 1–100 of 100');
     expect(pageButton('Next')).not.toBeInTheDocument();
-    expect(row(41)).toBeInTheDocument();
+    expect(row(101)).toBeInTheDocument();
   });
 
   it('keeps the page after an edit, and goes back to page 1 when a column changes', async () => {
@@ -153,6 +153,59 @@ describe('Accession upload preview pages', () => {
     expect(row(231)).not.toHaveAttribute('data-highlighted');
   });
 
+  it('scrolls to the row again when its link is clicked a second time', async () => {
+    const original = Element.prototype.scrollIntoView;
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    try {
+      const { user } = await openUpload(
+        'P.xlsx',
+        rowsWith(250, { 230: ['P-4', 'Col-0'] })
+      );
+      const link = within(problemList()!).getByRole('button', {
+        name: 'Row 230',
+      });
+      await user.click(link);
+      await user.click(link);
+      expect(scrolled).toHaveBeenCalledTimes(2);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it('takes the highlight off once the row has no problem, even when another row was fixed', async () => {
+    const { user } = await openUpload(
+      'P.xlsx',
+      rowsWith(250, { 230: ['P-4', 'Col-0'] })
+    );
+    await user.click(
+      within(problemList()!).getByRole('button', { name: 'Row 4' })
+    );
+    expect(row(4)).toHaveAttribute('data-highlighted', 'true');
+    // Fix the other copy, row 230: row 4 is no longer a duplicate.
+    await user.click(pageButton(/^Page 3/)!);
+    await user.click(screen.getByTestId('cell-230-barcode'));
+    const input = within(screen.getByTestId('cell-230-barcode')).getByRole(
+      'textbox'
+    );
+    await user.clear(input);
+    await user.type(input, 'P-230{Enter}');
+    await user.click(pageButton(/^Page 1/)!);
+    expect(row(4)).not.toHaveAttribute('data-highlighted');
+  });
+
+  it('gives both reasons when a cell has two problems', async () => {
+    await openUpload('P.xlsx', [
+      ['Barcode', 'Line'],
+      ['P 2', 'Col-0'],
+      ['P 2', 'Ler'],
+    ]);
+    expect(screen.getByTestId('cell-2-barcode')).toHaveAttribute(
+      'title',
+      'Only letters, digits, - and _; Duplicate barcode'
+    );
+  });
+
   it('lists the first 10 problems, then how many more', async () => {
     const rows: string[][] = [['Barcode', 'Line']];
     for (let i = 0; i < 14; i++) rows.push([`D-${i}`, 'a'], [`D-${i}`, 'b']);
@@ -181,7 +234,7 @@ describe('Deleting rows in the accession upload preview', () => {
     await user.click(screen.getByRole('button', { name: 'Delete blank rows' }));
     expect(row(3)).not.toBeInTheDocument();
     expect(row(5)).not.toBeInTheDocument();
-    expect(row(4)).toHaveTextContent('4');
+    expect(row(4)?.querySelector('td')).toHaveTextContent(/^4$/);
     expect(problemList()).not.toBeInTheDocument();
     expect(shown()).toHaveTextContent('Rows 1–3 of 3');
 
@@ -254,6 +307,7 @@ describe('Deleting rows in the accession upload preview', () => {
     await user.click(screen.getByRole('button', { name: 'Delete row 2' }));
     expect(problemList()).toHaveTextContent('No rows to upload.');
     expect(uploadButton()).toBeDisabled();
+    expect(screen.queryByTestId('preview-range')).not.toBeInTheDocument();
   });
 
   it('shows the page before when a delete empties the last page', async () => {

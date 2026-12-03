@@ -5,14 +5,13 @@
  * The main process's refusal still names every problem.
  */
 
-import { Fragment } from 'react';
 import {
-  MAX_ROWS_LISTED,
+  rowListParts,
   type AccessionFileProblem,
 } from '../../utils/accession-file-rules';
 
 /** How many problems the list shows before "…and N more problems." */
-export const MAX_PROBLEMS_SHOWN = 10;
+const MAX_PROBLEMS_SHOWN = 10;
 
 interface AccessionUploadProblemsProps {
   problems: AccessionFileProblem[];
@@ -21,39 +20,31 @@ interface AccessionUploadProblemsProps {
   disabled: boolean;
 }
 
-/** The row list as `describeRows` writes it, with each number a link. */
+/** The row list as the message writes it, with each number a link. */
 function RowLinks({
   rows,
-  capital,
   onJump,
 }: {
   rows: number[];
-  capital: boolean;
   onJump: (row: number) => void;
 }) {
-  const word = rows.length === 1 ? 'row' : 'rows';
-  const shown = rows.slice(0, MAX_ROWS_LISTED);
-  const more = rows.length - shown.length;
-  const link = (row: number) => (
-    <button
-      type="button"
-      aria-label={`Row ${row}`}
-      onClick={() => onJump(row)}
-      className="font-medium underline hover:text-red-900"
-    >
-      {row}
-    </button>
-  );
   return (
     <>
-      {capital ? word[0].toUpperCase() + word.slice(1) : word}{' '}
-      {shown.map((row, i) => (
-        <Fragment key={row}>
-          {i > 0 && (more === 0 && i === shown.length - 1 ? ' and ' : ', ')}
-          {link(row)}
-        </Fragment>
-      ))}
-      {more > 0 && ` and ${more} more`}
+      {rowListParts(rows, true).map((part, i) =>
+        typeof part === 'string' ? (
+          part
+        ) : (
+          <button
+            key={i}
+            type="button"
+            aria-label={`Row ${part}`}
+            onClick={() => onJump(part)}
+            className="font-medium underline hover:text-red-900"
+          >
+            {part}
+          </button>
+        )
+      )}
     </>
   );
 }
@@ -78,16 +69,11 @@ export function AccessionUploadProblems({
       <ul className="list-disc space-y-0.5 pl-5 text-sm text-red-700">
         {shown.map((p) => (
           <li key={p.kind + p.message}>
-            {p.before === undefined ? (
+            {p.after === undefined ? (
               p.message
             ) : (
               <>
-                {p.before}
-                <RowLinks
-                  rows={p.rows}
-                  capital={p.before === ''}
-                  onJump={onJump}
-                />
+                <RowLinks rows={p.rows} onJump={onJump} />
                 {p.after}
               </>
             )}
