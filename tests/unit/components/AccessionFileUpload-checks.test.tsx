@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import * as XLSX from 'xlsx';
-import { SUCCESS_PAUSE_MS } from '../../../src/renderer/components/AccessionFileUpload';
+import { SUCCESS_PAUSE_MS } from '../../../src/renderer/hooks/useAccessionUpload';
 import {
   openUpload,
   problemList,
@@ -201,6 +201,99 @@ describe('AccessionFileUpload checks', () => {
       timeout: SUCCESS_PAUSE_MS + 1000,
     });
     expect(screen.queryByTestId('preview-table')).not.toBeInTheDocument();
+  });
+
+  it('locks Cancel during "Done uploading!", so the list is still refreshed (#520)', async () => {
+    const onUploadComplete = vi.fn();
+    const { user } = await openUpload(
+      'STL_soy.xlsx',
+      [
+        ['Barcode', 'Line'],
+        ['STL-001', 'Col-0'],
+      ],
+      [],
+      onUploadComplete
+    );
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancel).toBeEnabled();
+    await user.click(uploadButton());
+    await screen.findByText('Done uploading!');
+    expect(cancel).toBeDisabled();
+    await user.click(cancel);
+    await waitFor(() => expect(onUploadComplete).toHaveBeenCalledTimes(1), {
+      timeout: SUCCESS_PAUSE_MS + 1000,
+    });
+  });
+
+  it('locks Cancel while the file is saving', async () => {
+    createWithMappings.mockReturnValue(new Promise(() => undefined));
+    const user = await open('STL_soy.xlsx', [
+      ['Barcode', 'Line'],
+      ['STL-001', 'Col-0'],
+    ]);
+    await user.click(uploadButton());
+    await screen.findByRole('button', { name: 'Uploading...' });
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  });
+
+  it('shows no hover tint on Cancel while it is disabled', async () => {
+    await open('STL_soy.xlsx', [
+      ['Barcode', 'Line'],
+      ['STL-001', 'Col-0'],
+    ]);
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancel).toHaveClass('enabled:hover:bg-gray-100');
+    expect(cancel).not.toHaveClass('hover:bg-gray-100');
+  });
+
+  it('leaves no "Uploading..." behind after a refused upload and Cancel', async () => {
+    createWithMappings.mockResolvedValue({
+      success: false,
+      error: 'An accession file named "STL_soy.xlsx" already exists.',
+    });
+    const user = await open('STL_soy.xlsx', [
+      ['Barcode', 'Line'],
+      ['STL-001', 'Col-0'],
+    ]);
+    await user.click(uploadButton());
+    await screen.findByText(
+      'An accession file named "STL_soy.xlsx" already exists.'
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(
+      screen.queryByText(
+        'An accession file named "STL_soy.xlsx" already exists.'
+      )
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('Uploading...')).not.toBeInTheDocument();
+  });
+
+  it('refreshes nothing if the page is left while the file is saving', async () => {
+    let finishSave: (value: unknown) => void = () => undefined;
+    createWithMappings.mockReturnValue(
+      new Promise((resolve) => {
+        finishSave = resolve;
+      })
+    );
+    const onUploadComplete = vi.fn();
+    const { user, unmount } = await openUpload(
+      'STL_soy.xlsx',
+      [
+        ['Barcode', 'Line'],
+        ['STL-001', 'Col-0'],
+      ],
+      [],
+      onUploadComplete
+    );
+    await user.click(uploadButton());
+    await screen.findByRole('button', { name: 'Uploading...' });
+    unmount();
+    finishSave({
+      success: true,
+      data: { id: 'new', name: 'x', mappingCount: 1 },
+    });
+    await new Promise((resolve) => setTimeout(resolve, SUCCESS_PAUSE_MS + 200));
+    expect(onUploadComplete).not.toHaveBeenCalled();
   });
 
   it('does nothing if the page is left during "Done uploading!"', async () => {
