@@ -83,7 +83,7 @@ describe('Accession upload preview pages', () => {
   it('checks every row, not just the page shown', async () => {
     await openUpload('P.xlsx', rowsWith(250, { 230: ['P 230', 'Col-0'] }));
     expect(shown()).toHaveTextContent('Rows 1–100 of 250');
-    expect(problemList()).toHaveTextContent('row 230');
+    expect(problemList()).toHaveTextContent('Row 230: barcode can only use');
     expect(uploadButton()).toBeDisabled();
   });
 
@@ -136,9 +136,7 @@ describe('Accession upload preview pages', () => {
       rowsWith(250, { 230: ['P-4', 'Col-0'] })
     );
     const list = problemList()!;
-    expect(list).toHaveTextContent(
-      'Plant barcode "P-4" appears more than once: rows 4 and 230.'
-    );
+    expect(list).toHaveTextContent('Rows 4 and 230: duplicate barcode "P-4".');
     await user.click(within(list).getByRole('button', { name: 'Row 230' }));
     expect(shown()).toHaveTextContent('Rows 201–250 of 250');
     expect(row(230)).toHaveAttribute('data-highlighted', 'true');
@@ -168,11 +166,11 @@ describe('Deleting rows in the accession upload preview', () => {
   it('deletes the rows with empty cells, keeps the other row numbers, and uploads the rest', async () => {
     const { user } = await openUpload('P.xlsx', withBlanks);
     expect(problemList()).toHaveTextContent(
-      'Rows 3 and 5 have an empty plant barcode or accession. Fix them in Excel and upload the file again.'
+      'Rows 3 and 5: empty barcode or accession.'
     );
     expect(uploadButton()).toBeDisabled();
 
-    await user.click(screen.getByRole('button', { name: 'Delete these rows' }));
+    await user.click(screen.getByRole('button', { name: 'Delete rows' }));
     expect(row(3)).not.toBeInTheDocument();
     expect(row(5)).not.toBeInTheDocument();
     expect(row(4)).toHaveTextContent('4');
@@ -189,15 +187,17 @@ describe('Deleting rows in the accession upload preview', () => {
     );
   });
 
-  it('"Delete these rows" deletes every listed row, also past the first 10', async () => {
+  it('"Delete rows" deletes every listed row, also past the first 10', async () => {
     const rows: string[][] = [
       ['Barcode', 'Line'],
       ['P-2', 'Col-0'],
     ];
     for (let i = 0; i < 13; i++) rows.push(['', '']);
     const { user } = await openUpload('P.xlsx', rows);
-    expect(problemList()).toHaveTextContent('and 3 more have an empty');
-    await user.click(screen.getByRole('button', { name: 'Delete these rows' }));
+    expect(problemList()).toHaveTextContent(
+      'and 3 more: empty barcode or accession.'
+    );
+    await user.click(screen.getByRole('button', { name: 'Delete rows' }));
     expect(problemList()).not.toBeInTheDocument();
     expect(shown()).toHaveTextContent('Rows 1–1 of 1');
   });
@@ -206,7 +206,12 @@ describe('Deleting rows in the accession upload preview', () => {
     const { user } = await openUpload('P.xlsx', withBlanks);
     await user.click(screen.getByRole('button', { name: 'Delete row 3' }));
     expect(row(3)).not.toBeInTheDocument();
-    expect(problemList()).toHaveTextContent('Row 5 has an empty');
+    expect(problemList()).toHaveTextContent(
+      'Row 5: empty barcode or accession.'
+    );
+    expect(
+      screen.getByRole('button', { name: 'Delete row' })
+    ).toBeInTheDocument();
   });
 
   it('refuses the upload when every row is deleted', async () => {
@@ -215,9 +220,7 @@ describe('Deleting rows in the accession upload preview', () => {
       ['P-2', 'Col-0'],
     ]);
     await user.click(screen.getByRole('button', { name: 'Delete row 2' }));
-    expect(problemList()).toHaveTextContent(
-      'The file has no rows with both a plant barcode and an accession name.'
-    );
+    expect(problemList()).toHaveTextContent('No rows to upload.');
     expect(uploadButton()).toBeDisabled();
   });
 

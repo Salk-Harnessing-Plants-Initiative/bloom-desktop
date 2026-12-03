@@ -34,8 +34,8 @@ interface AccessionUploadPreviewProps {
 /** Why a barcode or accession cell is marked, by problem kind. */
 const CELL_REASON: Partial<Record<AccessionFileProblemKind, string>> = {
   'barcode-characters': 'Only letters, digits, - and _',
-  'duplicate-barcode': 'Appears more than once',
-  'empty-cells': 'Empty: fill it in, delete the row, or fix the file in Excel',
+  'duplicate-barcode': 'Duplicate barcode',
+  'empty-cells': 'Empty',
 };
 
 /** Spreadsheet row → reason, for the barcode and the accession cells. */

@@ -72,8 +72,7 @@ export function AccessionUploadProblems({
       data-testid="upload-problems"
     >
       <p className="mb-1 text-sm font-medium text-red-700">
-        Fix these before uploading. You can edit the highlighted cells below, or
-        delete rows:
+        Fix before uploading. Click a cell to edit it, or delete the row.
       </p>
       <ul className="list-disc space-y-0.5 pl-5 text-sm text-red-700">
         {shown.map((p) => (
@@ -98,7 +97,7 @@ export function AccessionUploadProblems({
                 onClick={() => onDeleteRows(p.rows)}
                 className="ml-2 rounded border border-red-300 bg-white px-2 py-0.5 text-xs text-red-700 hover:bg-red-100 disabled:opacity-50"
               >
-                Delete these rows
+                {p.rows.length === 1 ? 'Delete row' : 'Delete rows'}
               </button>
             )}
           </li>

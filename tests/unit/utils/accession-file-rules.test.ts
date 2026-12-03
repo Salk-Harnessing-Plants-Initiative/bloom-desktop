@@ -100,11 +100,10 @@ describe('rowProblems', () => {
       {
         kind: 'barcode-characters',
         message:
-          'Plant barcodes can only use letters, digits, - and _, or a scan could never match them: rows 2, 3, 4, 5 and 6.',
+          'Rows 2, 3, 4, 5 and 6: barcode can only use letters, digits, - and _.',
         rows: [2, 3, 4, 5, 6],
-        before:
-          'Plant barcodes can only use letters, digits, - and _, or a scan could never match them: ',
-        after: '.',
+        before: '',
+        after: ': barcode can only use letters, digits, - and _.',
       },
     ]);
   });
@@ -119,11 +118,10 @@ describe('rowProblems', () => {
     ).toEqual([
       {
         kind: 'duplicate-barcode',
-        message:
-          'Plant barcode "STL-003" appears more than once: rows 4 and 9.',
+        message: 'Rows 4 and 9: duplicate barcode "STL-003".',
         rows: [4, 9],
-        before: 'Plant barcode "STL-003" appears more than once: ',
-        after: '.',
+        before: '',
+        after: ': duplicate barcode "STL-003".',
       },
     ]);
   });
@@ -139,19 +137,17 @@ describe('rowProblems', () => {
     ).toEqual([
       {
         kind: 'empty-cells',
-        message:
-          'Rows 5, 7 and 8 have an empty plant barcode or accession. Fix them in Excel and upload the file again.',
+        message: 'Rows 5, 7 and 8: empty barcode or accession.',
         rows: [5, 7, 8],
         before: '',
-        after:
-          ' have an empty plant barcode or accession. Fix them in Excel and upload the file again.',
+        after: ': empty barcode or accession.',
       },
     ]);
   });
 
-  it('says "Row 5 has" for one empty row', () => {
+  it('says "Row 5" for one empty row', () => {
     expect(rowProblems([row(5, '', ''), row(6, 'A', 'B')])[0].message).toBe(
-      'Row 5 has an empty plant barcode or accession. Fix them in Excel and upload the file again.'
+      'Row 5: empty barcode or accession.'
     );
   });
 

@@ -61,15 +61,19 @@ export function describeRows(rows: readonly number[], capital = false): string {
   return `${lead} ${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`;
 }
 
-/** A row problem whose message is `before`, the rows, then `after`. */
+/** A row problem whose message is its rows, then `after`: "Rows 4 and 9: …". */
 function rowProblem(
   kind: AccessionFileProblemKind,
   rows: number[],
-  before: string,
   after: string
 ): AccessionFileProblem {
-  const listed = describeRows(rows, before === '');
-  return { kind, message: before + listed + after, rows, before, after };
+  return {
+    kind,
+    message: describeRows(rows, true) + after,
+    rows,
+    before: '',
+    after,
+  };
 }
 
 export function fileNameProblem(
@@ -111,14 +115,8 @@ export function rowProblems(
     .filter((r) => isBlank(r.plant_barcode) || isBlank(r.accession_name))
     .map((r) => r.row);
   if (emptyCells.length > 0) {
-    const verb = emptyCells.length === 1 ? 'has' : 'have';
     problems.push(
-      rowProblem(
-        'empty-cells',
-        emptyCells,
-        '',
-        ` ${verb} an empty plant barcode or accession. Fix them in Excel and upload the file again.`
-      )
+      rowProblem('empty-cells', emptyCells, ': empty barcode or accession.')
     );
   }
 
@@ -133,8 +131,7 @@ export function rowProblems(
       rowProblem(
         'barcode-characters',
         badBarcodes,
-        'Plant barcodes can only use letters, digits, - and _, or a scan could never match them: ',
-        '.'
+        ': barcode can only use letters, digits, - and _.'
       )
     );
   }
@@ -151,8 +148,7 @@ export function rowProblems(
       rowProblem(
         'duplicate-barcode',
         withIt.map((r) => r.row),
-        `Plant barcode "${withIt[0].plant_barcode.trim()}" appears more than once: `,
-        '.'
+        `: duplicate barcode "${withIt[0].plant_barcode.trim()}".`
       )
     );
   }
@@ -160,8 +156,7 @@ export function rowProblems(
   if (rows.length === 0) {
     problems.push({
       kind: 'no-rows',
-      message:
-        'The file has no rows with both a plant barcode and an accession name.',
+      message: 'No rows to upload.',
       rows: [],
     });
   }

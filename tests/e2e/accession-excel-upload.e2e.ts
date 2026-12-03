@@ -616,7 +616,7 @@ test.describe('Upload Preview Pages', () => {
 
     const problems = window.locator('[data-testid="upload-problems"]');
     await expect(problems).toContainText(
-      'Plant barcode "P-4" appears more than once: rows 4 and 230.'
+      'Rows 4 and 230: duplicate barcode "P-4".'
     );
     const pager = window.getByTestId('preview-pager');
     await expect(
@@ -666,12 +666,12 @@ test.describe('Upload Preview Pages', () => {
 
     const problems = window.locator('[data-testid="upload-problems"]');
     await expect(problems).toContainText(
-      'Rows 3 and 5 have an empty plant barcode or accession. Fix them in Excel and upload the file again.'
+      'Rows 3 and 5: empty barcode or accession.'
     );
     const upload = window.locator('[data-testid="upload-button"]');
     await expect(upload).toBeDisabled();
 
-    await problems.getByRole('button', { name: 'Delete these rows' }).click();
+    await problems.getByRole('button', { name: 'Delete rows' }).click();
     await expect(problems).toHaveCount(0);
     await expect(window.getByTestId('preview-row-4')).toBeVisible();
 
@@ -716,7 +716,7 @@ test.describe('Upload Checks', () => {
       .selectOption('Line');
 
     const problems = window.locator('[data-testid="upload-problems"]');
-    await expect(problems).toContainText('row 3');
+    await expect(problems).toContainText('Row 3');
     const upload = window.locator('[data-testid="upload-button"]');
     await expect(upload).toBeDisabled();
 

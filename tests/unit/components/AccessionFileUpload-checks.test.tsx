@@ -40,7 +40,7 @@ describe('AccessionFileUpload checks', () => {
       ['STL 002', 'Col-0'],
     ]);
     expect(problems()).toHaveTextContent(
-      'Plant barcodes can only use letters, digits, - and _, or a scan could never match them: row 3.'
+      'Row 3: barcode can only use letters, digits, - and _.'
     );
     const cell = screen.getByTestId('cell-3-barcode');
     expect(cell).toHaveAttribute('title', 'Only letters, digits, - and _');
@@ -108,14 +108,14 @@ describe('AccessionFileUpload checks', () => {
       ['STL-004', ''],
     ]);
     expect(problems()).toHaveTextContent(
-      'Rows 4 and 5 have an empty plant barcode or accession. Fix them in Excel and upload the file again.'
+      'Rows 4 and 5: empty barcode or accession.'
     );
     expect(problems()).toHaveTextContent(
-      'Plant barcode "STL-001" appears more than once: rows 2 and 3.'
+      'Rows 2 and 3: duplicate barcode "STL-001".'
     );
     expect(screen.getByTestId('cell-5-accession')).toHaveAttribute(
       'title',
-      'Empty: fill it in, delete the row, or fix the file in Excel'
+      'Empty'
     );
     expect(screen.getByTestId('cell-5-barcode')).not.toHaveAttribute('title');
     expect(screen.getByTestId('cell-4-barcode')).toHaveAttribute('title');
