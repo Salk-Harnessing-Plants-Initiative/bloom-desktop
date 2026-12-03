@@ -13,10 +13,14 @@
  *     - PROGRESS:<json> - A scan's progress after each frame
  *     - FRAME:<data uri> - A picture of a scan's frame
  *     - IMAGE:data:image/jpeg;base64,<base64> - Base64-encoded images (future use)
+ *   stderr: warnings and log text, never a command's answer. Each line is logged; the
+ *     last few are added to the message when the process exits, so a crash says why
+ *     (#530).
  */
 
 import { ChildProcess, spawn } from 'child_process';
 import { EventEmitter } from 'events';
+import { PythonStderr } from './python-stderr';
 
 // Timeout configuration
 // Windows requires much longer timeout due to antivirus scanning and DLL loading of PyInstaller executables
@@ -29,8 +33,8 @@ const COMMAND_TIMEOUT_MS = 180000; // 3 minutes - scanner scans can take longer 
  *   - 'status': (message: string) => void - Status update from Python
  *   - 'error': (error: string, id?: number) => void - Error from Python.
  *     `id` correlates to a specific in-flight sendCommand() request when
- *     present (#47); undefined for unattributable errors (e.g. a raw
- *     stderr line, or an async streaming-thread error).
+ *     present (#47); undefined for unattributable errors (e.g. an untagged
+ *     streaming-thread error). stderr text is never emitted here (#530).
  *   - 'data': (data: any) => void - JSON data response from Python. May
  *     include an `id` field correlating it to a specific sendCommand()
  *     request (#47).
@@ -52,6 +56,7 @@ export class PythonProcess extends EventEmitter {
   private stdoutChunks: Buffer[] = [];
   private nextRequestId = 1;
   private pendingRequests = new Map<number, PendingRequest>();
+  private stderr = new PythonStderr();
 
   // Incremented on every start() call and captured by that call's own
   // 'exit' handler closure. restart()'s stop() doesn't wait for the old
@@ -109,9 +114,9 @@ export class PythonProcess extends EventEmitter {
         }
         return;
       }
-      // Unattributable error (e.g. a raw stderr line, a fatal top-level
-      // exception, or an untagged streaming-thread error) — reject every
-      // currently-pending request rather than leaving them all to time out.
+      // Unattributable ERROR: line on stdout (e.g. a fatal top-level exception,
+      // or an untagged streaming-thread error) — reject every currently-pending
+      // request rather than leaving them all to time out.
       this.rejectAllPending(new Error(message));
     });
   }
@@ -133,6 +138,7 @@ export class PythonProcess extends EventEmitter {
     }
 
     const myGeneration = ++this.generation;
+    this.stderr.clear();
 
     return new Promise((resolve, reject) => {
       try {
@@ -162,12 +168,9 @@ export class PythonProcess extends EventEmitter {
           this.handleStdout(data);
         });
 
-        // Handle stderr (errors)
+        // stderr is log text, not an answer: it must not fail a command (#530).
         this.process.stderr?.on('data', (data: Buffer) => {
-          const errorMessage = data.toString().trim();
-          if (errorMessage) {
-            this.emit('error', errorMessage);
-          }
+          if (myGeneration === this.generation) this.stderr.add(data);
         });
 
         // Handle process exit
@@ -182,9 +185,7 @@ export class PythonProcess extends EventEmitter {
           // each one to individually time out — the process is confirmed
           // gone, so no pending command will ever get a real response.
           this.process = null;
-          this.rejectAllPending(
-            new Error(`Python process exited with code ${code}`)
-          );
+          this.rejectAllPending(new Error(this.stderr.exitMessage(code)));
           this.emit('exit', code);
         });
 

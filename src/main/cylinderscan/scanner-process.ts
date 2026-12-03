@@ -15,7 +15,10 @@ import type {
   ScannerStatus,
   ScanProgress,
 } from '../../types/scanner';
-import { writeMetadataJson } from './scan-metadata-json';
+import {
+  markMetadataScanFailed,
+  writeMetadataJson,
+} from './scan-metadata-json';
 import {
   plantAgeError,
   plantForScan,
@@ -23,6 +26,25 @@ import {
 } from '../cylinder-plant-scan';
 import type { CylinderWaveDbLike } from '../cylinder-wave-db';
 import type { ImageStatus } from '../../types/database';
+
+/**
+ * Marks the scan's metadata.json as a failed scan, if one was written. A failure to
+ * mark it is only logged: users see the scan's own error.
+ */
+function markScanFailed(
+  metadataDir: string | null,
+  failure: { error: string; framesCaptured?: number }
+): void {
+  if (!metadataDir) return;
+  try {
+    markMetadataScanFailed(metadataDir, failure);
+  } catch (error) {
+    console.error(
+      "[Scanner] Couldn't mark metadata.json as a failed scan:",
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+  }
+}
 
 /**
  * Scanner process manager for coordinated scanning operations.
@@ -129,12 +151,14 @@ export class ScannerProcess extends EventEmitter {
     this.progressEvents = [];
 
     // Write metadata.json BEFORE scan command so metadata travels with images
+    let metadataDir: string | null = null;
     if (this.currentSettings?.metadata && this.currentSettings?.output_path) {
       try {
         writeMetadataJson(
           this.currentSettings.output_path,
           this.currentSettings
         );
+        metadataDir = this.currentSettings.output_path;
         console.log(
           '[Scanner] metadata.json written to:',
           this.currentSettings.output_path
@@ -145,10 +169,19 @@ export class ScannerProcess extends EventEmitter {
       }
     }
 
-    const result = await this.pythonProcess.sendCommand({
-      command: 'scanner',
-      action: 'scan',
-    });
+    let result: ScanResult;
+    try {
+      result = await this.pythonProcess.sendCommand({
+        command: 'scanner',
+        action: 'scan',
+      });
+    } catch (error) {
+      // Python stopped during the scan: the folder has no complete scan (#287).
+      markScanFailed(metadataDir, {
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+      throw error;
+    }
 
     if (result.success) {
       // Save to database if metadata was provided
@@ -172,8 +205,12 @@ export class ScannerProcess extends EventEmitter {
       }
 
       this.emit('complete', result);
-    } else if (result.error) {
-      this.emit('error', result.error);
+    } else {
+      markScanFailed(metadataDir, {
+        error: result.error || 'Scan failed',
+        framesCaptured: result.frames_captured,
+      });
+      if (result.error) this.emit('error', result.error);
     }
 
     return result;
