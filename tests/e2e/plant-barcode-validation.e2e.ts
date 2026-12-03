@@ -451,6 +451,45 @@ test.describe('UI: Plant Barcode Validation', () => {
       timeout: 5000,
     });
   });
+
+  test('takes the file spelling of a barcode typed in another case, and finds its accession (#526)', async () => {
+    const scientist = await prisma.scientist.create({
+      data: { name: 'Dr. Case', email: 'case@example.com' },
+    });
+    await prisma.phenotyper.create({
+      data: { name: 'Case Phenotyper', email: 'casepheno@example.com' },
+    });
+    const accession = await prisma.accessions.create({
+      data: {
+        name: 'Case Test Accession',
+        mappings: {
+          create: [{ plant_barcode: 'STL-004', accession_name: 'Col-0' }],
+        },
+      },
+    });
+    await prisma.experiment.create({
+      data: {
+        name: 'Case Test Experiment',
+        species: 'Arabidopsis',
+        scientist_id: scientist.id,
+        accession_id: accession.id,
+      },
+    });
+
+    await window.click('text=Capture Scan');
+    await window.waitForLoadState('networkidle');
+    await window.waitForSelector('.experiment-chooser');
+    await window.selectOption('.experiment-chooser', { index: 1 });
+    await window.selectOption('.phenotyper-chooser', { index: 1 });
+
+    const plantBarcodeInput = window.locator('#plantQrCode');
+    await plantBarcodeInput.fill('stl-004');
+
+    await expect(plantBarcodeInput).toHaveValue('STL-004', { timeout: 5000 });
+    const accessionInput = window.locator('#accessionName');
+    await expect(accessionInput).toHaveValue('Col-0', { timeout: 5000 });
+    await expect(accessionInput).toHaveAttribute('readonly', '');
+  });
 });
 
 // ============================================================================

@@ -540,8 +540,8 @@ export function CaptureScan() {
     if (!metadata.plantQrCode.trim()) {
       errors.plantQrCode = 'Plant ID is required';
     }
-    // accession_id is optional (matches pilot schema)
-    // No validation needed - empty string will be converted to undefined
+    // The accession comes from the accession file, checked with the barcode
+    // (PlantBarcodeInput); Start Scan waits for it.
 
     return errors;
   };
@@ -558,6 +558,8 @@ export function CaptureScan() {
     experimentReady &&
     !isScanning &&
     !barcodeValidationError &&
+    // Never scan without the plant's accession (#526).
+    !!metadata.accessionName.trim() &&
     !duplicateScanWarning &&
     !holdsStartScan;
 

@@ -2160,14 +2160,14 @@ export function registerDatabaseHandlers(deps: {
           return { success: true, data: null };
         }
 
-        // Find the mapping for this barcode in the experiment's accession
-        const mapping = await db.plantAccessionMappings.findFirst({
-          where: {
-            accession_file_id: experiment.accession_id,
-            plant_barcode: plantBarcode,
-          },
-          select: { accession_name: true },
-        });
+        // Case is ignored, as in Capture Scan's barcode check; an exact match wins (#526).
+        const [mapping] = await db.$queryRaw<
+          Array<{ accession_name: string | null }>
+        >`SELECT "accession_name" FROM "PlantAccessionMappings"
+          WHERE "accession_file_id" = ${experiment.accession_id}
+            AND lower("plant_barcode") = lower(${plantBarcode})
+          ORDER BY ("plant_barcode" = ${plantBarcode}) DESC
+          LIMIT 1`;
 
         return { success: true, data: mapping?.accession_name || null };
       } catch (error) {

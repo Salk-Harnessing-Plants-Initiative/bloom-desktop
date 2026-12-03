@@ -10,7 +10,11 @@
  * - Supports keyboard navigation (arrow keys, enter, escape)
  */
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import {
+  usePlantBarcodeList,
+  usePlantBarcodeCheck,
+} from '../renderer/hooks/usePlantBarcodeCheck';
 
 export interface PlantBarcodeInputProps {
   /** Current barcode value */
@@ -63,49 +67,18 @@ export function PlantBarcodeInput({
   className = '',
 }: PlantBarcodeInputProps) {
   // State for autocomplete
-  const [plantBarcodes, setPlantBarcodes] = useState<string[]>([]);
   const [filteredBarcodes, setFilteredBarcodes] = useState<string[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
-  const [isLoading, setIsLoading] = useState(false);
-
-  // State for validation
-  const [validationError, setValidationError] = useState<string | null>(null);
 
   // Refs
   const inputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const blurTimeoutRef = useRef<number | null>(null);
 
-  // Fetch plant barcodes when accession changes
-  useEffect(() => {
-    const fetchPlantBarcodes = async () => {
-      if (!accessionId) {
-        setPlantBarcodes([]);
-        return;
-      }
-
-      setIsLoading(true);
-      try {
-        const result =
-          await window.electron.database.accessions.getPlantBarcodes(
-            accessionId
-          );
-        if (result.success && result.data) {
-          setPlantBarcodes(result.data);
-        } else {
-          setPlantBarcodes([]);
-        }
-      } catch (error) {
-        console.error('Failed to fetch plant barcodes:', error);
-        setPlantBarcodes([]);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    fetchPlantBarcodes();
-  }, [accessionId]);
+  const list = usePlantBarcodeList(accessionId);
+  const { barcodes: plantBarcodes, state: listState, retry } = list;
+  const isLoading = !!accessionId && listState === 'loading';
 
   // Filter barcodes based on current input
   useEffect(() => {
@@ -122,84 +95,16 @@ export function PlantBarcodeInput({
     setFilteredBarcodes(matches);
   }, [value, plantBarcodes]);
 
-  // Validate barcode against accession
-  const validateBarcode = useCallback(
-    (barcode: string) => {
-      // STRICT VALIDATION: Accession file is REQUIRED for scanning (pilot parity)
-      // If no accession is linked to the experiment, validation fails
-      if (!accessionId) {
-        const error = 'Accession file required';
-        setValidationError(error);
-        onValidationChange?.(false, error);
-        return false;
-      }
-
-      // Wait for plant barcodes to load
-      if (plantBarcodes.length === 0) {
-        // Still loading or accession has no mappings
-        setValidationError(null);
-        onValidationChange?.(true);
-        return true;
-      }
-
-      // Empty barcode - no error yet (required validation handled elsewhere)
-      if (!barcode.trim()) {
-        setValidationError(null);
-        onValidationChange?.(true);
-        return true;
-      }
-
-      // Check if barcode exists in accession
-      const isValid = plantBarcodes.some(
-        (pb) => pb.toLowerCase() === barcode.toLowerCase()
-      );
-
-      if (isValid) {
-        setValidationError(null);
-        onValidationChange?.(true);
-        return true;
-      } else {
-        const error = 'Barcode not found in accession file';
-        setValidationError(error);
-        onValidationChange?.(false, error);
-        return false;
-      }
-    },
-    [accessionId, plantBarcodes, onValidationChange]
-  );
-
-  // Look up accession name when barcode changes
-  useEffect(() => {
-    const lookupAccessionName = async () => {
-      if (!experimentId || !value.trim()) {
-        onAccessionNameFound?.(null);
-        return;
-      }
-
-      try {
-        const result =
-          await window.electron.database.accessions.getAccessionNameByBarcode(
-            value,
-            experimentId
-          );
-        if (result.success) {
-          onAccessionNameFound?.(result.data ?? null);
-        } else {
-          onAccessionNameFound?.(null);
-        }
-      } catch (error) {
-        console.error('Failed to look up accession name:', error);
-        onAccessionNameFound?.(null);
-      }
-    };
-
-    lookupAccessionName();
-  }, [value, experimentId]); // onAccessionNameFound omitted from deps - it's a callback, not data
-
-  // Validate on value change
-  useEffect(() => {
-    validateBarcode(value);
-  }, [value, validateBarcode]);
+  // Check the barcode, take the file's spelling, and find its accession (#526, #475)
+  const validationError = usePlantBarcodeCheck({
+    value,
+    experimentId,
+    accessionId,
+    list,
+    onChange,
+    onAccessionNameFound,
+    onValidationChange,
+  });
 
   // Handle input change with sanitization
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -341,6 +246,16 @@ export function PlantBarcodeInput({
           data-testid="plant-barcode-error"
         >
           {validationError}
+          {accessionId && listState === 'failed' && (
+            <button
+              type="button"
+              onClick={retry}
+              className="ml-2 underline text-red-700 hover:text-red-800"
+              data-testid="plant-barcode-retry"
+            >
+              Retry
+            </button>
+          )}
         </p>
       )}
     </div>

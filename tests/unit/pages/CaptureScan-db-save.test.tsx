@@ -275,3 +275,79 @@ describe('CaptureScan scan outcome (#392)', () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe('CaptureScan needs the plant accession (#526)', () => {
+  function renderAndType() {
+    render(
+      <MemoryRouter>
+        <CaptureScan />
+      </MemoryRouter>
+    );
+    return screen.findByTestId('plant-barcode-input');
+  }
+
+  it('keeps Start Scan disabled until the accession is found, and the Accession field is read-only', async () => {
+    let finish: (r: { success: boolean; data: string | null }) => void = () =>
+      undefined;
+    window.electron.database.accessions.getAccessionNameByBarcode = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    ) as typeof window.electron.database.accessions.getAccessionNameByBarcode;
+
+    const barcodeInput = await renderAndType();
+    await waitFor(
+      () =>
+        expect(
+          window.electron.database.accessions.getPlantBarcodes
+        ).toHaveBeenCalled(),
+      { timeout: START_ENABLED_TIMEOUT_MS }
+    );
+    fireEvent.change(barcodeInput, { target: { value: PLANT_BARCODE } });
+    await waitFor(() =>
+      expect(
+        window.electron.database.accessions.getAccessionNameByBarcode
+      ).toHaveBeenCalled()
+    );
+
+    const startButton = screen.getByRole('button', { name: 'Start Scan' });
+    expect(startButton).toBeDisabled();
+    expect(screen.getByLabelText('Accession')).toHaveAttribute('readonly');
+
+    await act(async () => finish({ success: true, data: 'Col-0' }));
+    await waitFor(() => expect(startButton).toBeEnabled(), {
+      timeout: START_ENABLED_TIMEOUT_MS,
+    });
+    expect(screen.getByLabelText('Accession')).toHaveValue('Col-0');
+  });
+
+  it('keeps Start Scan disabled, and says why, when the plant has no accession', async () => {
+    window.electron.database.accessions.getAccessionNameByBarcode = vi
+      .fn()
+      .mockResolvedValue({ success: true, data: null });
+
+    const barcodeInput = await renderAndType();
+    await waitFor(
+      () =>
+        expect(
+          window.electron.database.accessions.getPlantBarcodes
+        ).toHaveBeenCalled(),
+      { timeout: START_ENABLED_TIMEOUT_MS }
+    );
+    fireEvent.change(barcodeInput, { target: { value: PLANT_BARCODE } });
+
+    expect(
+      (
+        await screen.findAllByText(
+          /No accession found for this plant/,
+          undefined,
+          {
+            timeout: START_ENABLED_TIMEOUT_MS,
+          }
+        )
+      ).length
+    ).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Start Scan' })).toBeDisabled();
+  });
+});

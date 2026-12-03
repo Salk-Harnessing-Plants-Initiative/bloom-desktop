@@ -329,7 +329,8 @@ export function MetadataForm({
               ? 'Auto-populated from barcode'
               : 'e.g., GT_ABC123'
           }
-          readOnly={!!experimentAccessionId && !!values.accessionName}
+          // With an accession file, the accession only ever comes from it (#526).
+          readOnly={!!experimentAccessionId}
         />
         {errors.accessionName && (
           <p className={errorClassName}>{errors.accessionName}</p>
