@@ -27,8 +27,16 @@ vi.mock('../../../src/renderer/components/ExperimentChooser', () => ({
 vi.mock('../../../src/renderer/components/PhenotyperChooser', () => ({
   PhenotyperChooser: () => <div />,
 }));
+const barcodeInput = vi.hoisted(() => ({
+  onAccessionNameFound: null as ((name: string | null) => void) | null,
+}));
 vi.mock('../../../src/components/PlantBarcodeInput', () => ({
-  PlantBarcodeInput: () => <div />,
+  PlantBarcodeInput: (props: {
+    onAccessionNameFound?: (name: string | null) => void;
+  }) => {
+    barcodeInput.onAccessionNameFound = props.onAccessionNameFound ?? null;
+    return <div />;
+  },
 }));
 
 import { MetadataForm } from '../../../src/components/MetadataForm';
@@ -99,5 +107,45 @@ describe('MetadataForm experiment change (#407)', () => {
         plantAgeDays: '12',
       })
     );
+  });
+});
+
+describe('MetadataForm accession from the barcode check (#526)', () => {
+  type Update = (latest: ScanMetadata) => ScanMetadata;
+  /** The update the form sent: applied to `latest`, as Capture Scan's state does. */
+  const applied = (onChange: ReturnType<typeof vi.fn>, latest: ScanMetadata) =>
+    (onChange.mock.calls.at(-1)![0] as Update)(latest);
+
+  it('sets the accession on the latest values, leaving every other field as it is now', () => {
+    const onChange = renderForm();
+    barcodeInput.onAccessionNameFound!('Col-0');
+    // Since the last render, the page cleared the wave and age (an idle reset):
+    // the accession update must not bring them back.
+    const latest = { ...filled, waveNumber: '', plantAgeDays: '' };
+    expect(applied(onChange, latest)).toEqual({
+      ...latest,
+      accessionName: 'Col-0',
+    });
+  });
+
+  it('clears the accession on the latest values', () => {
+    const onChange = renderForm();
+    barcodeInput.onAccessionNameFound!(null);
+    const latest = { ...filled, phenotyper: 'ph-2' };
+    expect(applied(onChange, latest)).toEqual({
+      ...latest,
+      accessionName: '',
+    });
+  });
+
+  it('changes nothing when the accession is already the one shown', () => {
+    const onChange = renderForm();
+    barcodeInput.onAccessionNameFound!('Daisy');
+    expect(applied(onChange, filled)).toBe(filled);
+  });
+
+  it('is always read-only: the accession only comes from the barcode', () => {
+    renderForm({ ...filled, accessionName: '' });
+    expect(screen.getByLabelText('Accession')).toHaveAttribute('readonly');
   });
 });

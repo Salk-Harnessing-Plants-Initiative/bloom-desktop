@@ -355,8 +355,8 @@ export function CaptureScan() {
             // The plant age isn't restored: it's always computed from the plant's
             // dates (#407, #428), and a saved one could land after the computed
             // one and replace it in the form.
-            accessionName: session.accessionName ?? '',
-            // Note: plantQrCode is NOT restored - it's unique per scan
+            // Neither the barcode nor the accession is restored: the accession
+            // only ever comes from an accepted barcode (#526).
           }));
         }
         setSessionLoaded(true);
@@ -389,8 +389,9 @@ export function CaptureScan() {
           experimentId: metadata.experimentId || null,
           waveNumber: waveValidation?.isValid ? waveValidation.value! : null,
           plantAgeDays: ageValidation?.isValid ? ageValidation.value! : null,
-          accessionName: metadata.accessionName || null,
-          // Note: plantQrCode is NOT saved - it's unique per scan
+          // Not saved: the barcode is unique per scan, and the accession
+          // comes from it (#526).
+          accessionName: null,
         });
       } catch (error) {
         console.error('Failed to save session state:', error);
@@ -404,7 +405,6 @@ export function CaptureScan() {
     metadata.experimentId,
     metadata.waveNumber,
     metadata.plantAgeDays,
-    metadata.accessionName,
   ]);
 
   // Check camera configuration on mount
@@ -540,8 +540,8 @@ export function CaptureScan() {
     if (!metadata.plantQrCode.trim()) {
       errors.plantQrCode = 'Plant ID is required';
     }
-    // accession_id is optional (matches pilot schema)
-    // No validation needed - empty string will be converted to undefined
+    // The accession comes from the accession file, checked with the barcode
+    // (PlantBarcodeInput); Start Scan waits for it.
 
     return errors;
   };
@@ -558,6 +558,8 @@ export function CaptureScan() {
     experimentReady &&
     !isScanning &&
     !barcodeValidationError &&
+    // Never scan without the plant's accession (#526).
+    !!metadata.accessionName.trim() &&
     !duplicateScanWarning &&
     !holdsStartScan;
 
