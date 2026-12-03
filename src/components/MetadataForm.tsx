@@ -141,6 +141,9 @@ export function MetadataForm({
   // Uses valuesRef to avoid infinite loop (values in deps would cause re-render cycle)
   const handleAccessionNameFound = useCallback(
     (accessionName: string | null) => {
+      // Nothing to change: writing the whole form back from the ref here could
+      // undo a field the user (or the page) changed since the last render.
+      if ((accessionName || '') === valuesRef.current.accessionName) return;
       onChange({
         ...valuesRef.current,
         accessionName: accessionName || '',

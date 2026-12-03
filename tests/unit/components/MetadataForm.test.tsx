@@ -27,8 +27,16 @@ vi.mock('../../../src/renderer/components/ExperimentChooser', () => ({
 vi.mock('../../../src/renderer/components/PhenotyperChooser', () => ({
   PhenotyperChooser: () => <div />,
 }));
+const barcodeInput = vi.hoisted(() => ({
+  onAccessionNameFound: null as ((name: string | null) => void) | null,
+}));
 vi.mock('../../../src/components/PlantBarcodeInput', () => ({
-  PlantBarcodeInput: () => <div />,
+  PlantBarcodeInput: (props: {
+    onAccessionNameFound?: (name: string | null) => void;
+  }) => {
+    barcodeInput.onAccessionNameFound = props.onAccessionNameFound ?? null;
+    return <div />;
+  },
 }));
 
 import { MetadataForm } from '../../../src/components/MetadataForm';
@@ -99,5 +107,28 @@ describe('MetadataForm experiment change (#407)', () => {
         plantAgeDays: '12',
       })
     );
+  });
+});
+
+describe('MetadataForm accession from the barcode check (#526)', () => {
+  it('changes nothing when the accession found is the one already shown', () => {
+    const onChange = renderForm();
+    barcodeInput.onAccessionNameFound!('Daisy');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('changes nothing when no accession is found and none is shown', () => {
+    const onChange = renderForm({ ...filled, accessionName: '' });
+    barcodeInput.onAccessionNameFound!(null);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('sets a new accession, keeping the other fields', () => {
+    const onChange = renderForm();
+    barcodeInput.onAccessionNameFound!('Col-0');
+    expect(onChange).toHaveBeenCalledWith({
+      ...filled,
+      accessionName: 'Col-0',
+    });
   });
 });

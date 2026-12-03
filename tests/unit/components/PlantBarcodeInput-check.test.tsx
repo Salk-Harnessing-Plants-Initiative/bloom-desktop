@@ -23,12 +23,10 @@ const ACCESSIONS: Record<string, string> = {
 };
 
 beforeEach(() => {
-  getPlantBarcodes = vi
-    .fn()
-    .mockResolvedValue({
-      success: true,
-      data: ['STL-004', 'STL-005', 'STL-006'],
-    });
+  getPlantBarcodes = vi.fn().mockResolvedValue({
+    success: true,
+    data: ['STL-004', 'STL-005', 'STL-006'],
+  });
   getAccessionNameByBarcode = vi.fn(
     async (barcode: string): Promise<Lookup> => ({
       success: true,
