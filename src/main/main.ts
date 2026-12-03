@@ -62,6 +62,7 @@ import { registerCylinderPlantHandlers } from './cylinder-plant-handlers';
 import { registerExperimentCameraSettingsHandlers } from './experiment-camera-settings-handlers';
 import { registerScanGroupsHandlers } from './scan-groups-handlers';
 import { registerExperimentRecencyHandlers } from './experiment-recency-handlers';
+import { registerExperimentAttachHandlers } from './experiment-attach-handlers';
 import { registerAccessionSearchHandlers } from './accession-search-handlers';
 import { registerAccessionMappingHandlers } from './accession-mapping-edit';
 import {
@@ -1173,6 +1174,7 @@ app.on('ready', async () => {
     registerExperimentCameraSettingsHandlers({ ipcMain, db: getDatabase() });
     registerScanGroupsHandlers({ ipcMain, db: getDatabase() });
     registerExperimentRecencyHandlers({ ipcMain, db: getDatabase() });
+    registerExperimentAttachHandlers({ ipcMain, db: getDatabase() });
     registerAccessionSearchHandlers({ ipcMain, db: getDatabase() });
     registerAccessionMappingHandlers({ ipcMain, db: getDatabase() });
     registerScanUploadAllHandlers({

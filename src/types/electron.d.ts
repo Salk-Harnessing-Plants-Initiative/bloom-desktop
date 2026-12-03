@@ -24,6 +24,7 @@ import {
 } from './daq';
 import { ScannerAPI } from './scanner';
 import type { ExperimentLatestScan } from './experiment-recency';
+import type { AttachSwitchCheck } from './experiment-attach';
 import type { AccessionFileMatch } from './accession-search';
 import type { SpeciesAPI } from './species';
 import type {
@@ -425,6 +426,11 @@ export interface DatabaseAPI {
     list: () => Promise<DatabaseResponse<ExperimentWithRelations[]>>;
     /** Each experiment's newest scan time, for the Experiments page's order. */
     latestScans: () => Promise<DatabaseResponse<ExperimentLatestScan[]>>;
+    /** What attaching a file would change: the current file and scanned plants it leaves out. */
+    checkAttachSwitch: (
+      experimentId: string,
+      accessionId: string
+    ) => Promise<DatabaseResponse<AttachSwitchCheck>>;
     get: (id: string) => Promise<DatabaseResponse<ExperimentWithRelations>>;
     create: (
       data: ExperimentCreateData
