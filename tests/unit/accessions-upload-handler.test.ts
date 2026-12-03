@@ -89,7 +89,7 @@ describe('db:accessions:createWithMappings', () => {
       { plant_barcode: 'STL-002', accession_name: 'Ler', row: 4 },
     ]);
     expect(result.success).toBe(false);
-    expect(result.error).toContain('Row 3: empty barcode or accession.');
+    expect(result.error).toContain('Row 3: blank row.');
     expect(await prisma.accessions.count()).toBe(0);
     expect(await prisma.plantAccessionMappings.count()).toBe(0);
   });

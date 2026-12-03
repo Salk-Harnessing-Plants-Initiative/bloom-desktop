@@ -665,13 +665,11 @@ test.describe('Upload Preview Pages', () => {
     ]);
 
     const problems = window.locator('[data-testid="upload-problems"]');
-    await expect(problems).toContainText(
-      'Rows 3 and 5: empty barcode or accession.'
-    );
+    await expect(problems).toContainText('Rows 3 and 5: blank rows.');
     const upload = window.locator('[data-testid="upload-button"]');
     await expect(upload).toBeDisabled();
 
-    await problems.getByRole('button', { name: 'Delete rows' }).click();
+    await problems.getByRole('button', { name: 'Delete blank rows' }).click();
     await expect(problems).toHaveCount(0);
     await expect(window.getByTestId('preview-row-4')).toBeVisible();
 

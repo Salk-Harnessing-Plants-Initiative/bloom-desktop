@@ -35,30 +35,30 @@ interface AccessionUploadPreviewProps {
 const CELL_REASON: Partial<Record<AccessionFileProblemKind, string>> = {
   'barcode-characters': 'Only letters, digits, - and _',
   'duplicate-barcode': 'Duplicate barcode',
-  'empty-cells': 'Empty',
+  'blank-rows': 'Blank row',
+  'missing-accession': 'Missing',
+  'missing-barcode': 'Missing',
+};
+
+/** Which cells a problem marks: the barcode, the accession, or both. */
+const MARKS: Partial<
+  Record<AccessionFileProblemKind, { barcode: boolean; accession: boolean }>
+> = {
+  'blank-rows': { barcode: true, accession: true },
+  'missing-accession': { barcode: false, accession: true },
 };
 
 /** Spreadsheet row → reason, for the barcode and the accession cells. */
-function cellReasons(
-  problems: AccessionFileProblem[],
-  cellsOf: (row: number) => string[],
-  plantIdIndex: number,
-  accessionIndex: number
-) {
+function cellReasons(problems: AccessionFileProblem[]) {
   const barcode = new Map<number, string>();
   const accession = new Map<number, string>();
   for (const p of problems) {
     const reason = CELL_REASON[p.kind];
     if (!reason) continue;
+    const marks = MARKS[p.kind] ?? { barcode: true, accession: false };
     for (const row of p.rows) {
-      if (p.kind !== 'empty-cells') {
-        barcode.set(row, reason);
-        continue;
-      }
-      // Mark whichever of the two is empty.
-      const cells = cellsOf(row);
-      if (!(cells[plantIdIndex] ?? '').trim()) barcode.set(row, reason);
-      if (!(cells[accessionIndex] ?? '').trim()) accession.set(row, reason);
+      if (marks.barcode) barcode.set(row, reason);
+      if (marks.accession) accession.set(row, reason);
     }
   }
   return { barcode, accession };
@@ -89,16 +89,7 @@ export function AccessionUploadPreview({
     () => new Map(data.map((r, i) => [r.row, i])),
     [data]
   );
-  const reasons = useMemo(
-    () =>
-      cellReasons(
-        problems,
-        (row) => data[indexByRow.get(row) ?? -1]?.cells ?? [],
-        plantIdIndex,
-        accessionIndex
-      ),
-    [problems, data, indexByRow, plantIdIndex, accessionIndex]
-  );
+  const reasons = useMemo(() => cellReasons(problems), [problems]);
   const problemsByPage = useMemo(() => {
     const rows = new Set(problems.flatMap((p) => p.rows));
     const byPage = new Map<number, number>();

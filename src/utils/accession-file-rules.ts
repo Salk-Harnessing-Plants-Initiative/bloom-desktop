@@ -7,8 +7,9 @@
  *   typed or scanned barcode to exactly these characters, so any other barcode could
  *   never be matched by a scan;
  * - no plant barcode appears twice, ignoring case, as Capture Scan compares them;
- * - no row has an empty barcode or accession name, fully empty rows included, so
- *   nothing is skipped without the user knowing.
+ * - no row is blank, or has only a barcode or only an accession name, so nothing is
+ *   skipped without the user knowing. Blank rows are listed apart, as they can be
+ *   deleted together; a half-filled row is a real plant to fix.
  */
 
 /** Spreadsheet rows start under the header, which is row 1. */
@@ -26,7 +27,9 @@ export type AccessionFileProblemKind =
   | 'duplicate-file'
   | 'barcode-characters'
   | 'duplicate-barcode'
-  | 'empty-cells'
+  | 'blank-rows'
+  | 'missing-accession'
+  | 'missing-barcode'
   | 'no-rows';
 
 export interface AccessionFileProblem {
@@ -105,18 +108,40 @@ export function fileNameProblem(
 
 const isBlank = (value: string) => value.trim() === '';
 
-/** Row problems, in a fixed order: empty cells, bad characters, duplicates. */
+/**
+ * Row problems, in a fixed order: blank rows, missing accessions, missing barcodes,
+ * bad characters, duplicates.
+ */
 export function rowProblems(
   rows: readonly AccessionUploadRow[]
 ): AccessionFileProblem[] {
   const problems: AccessionFileProblem[] = [];
 
-  const emptyCells = rows
-    .filter((r) => isBlank(r.plant_barcode) || isBlank(r.accession_name))
-    .map((r) => r.row);
-  if (emptyCells.length > 0) {
+  // Blank rows are kept apart from half-filled ones: a blank row is safe to delete,
+  // a row with only a barcode or only an accession is a real plant to fix.
+  const rowsWhere = (test: (r: AccessionUploadRow) => boolean) =>
+    rows.filter(test).map((r) => r.row);
+  const blank = rowsWhere(
+    (r) => isBlank(r.plant_barcode) && isBlank(r.accession_name)
+  );
+  if (blank.length > 0) {
+    const what = blank.length === 1 ? 'blank row' : 'blank rows';
+    problems.push(rowProblem('blank-rows', blank, `: ${what}.`));
+  }
+  const noAccession = rowsWhere(
+    (r) => !isBlank(r.plant_barcode) && isBlank(r.accession_name)
+  );
+  if (noAccession.length > 0) {
     problems.push(
-      rowProblem('empty-cells', emptyCells, ': empty barcode or accession.')
+      rowProblem('missing-accession', noAccession, ': missing accession.')
+    );
+  }
+  const noBarcode = rowsWhere(
+    (r) => isBlank(r.plant_barcode) && !isBlank(r.accession_name)
+  );
+  if (noBarcode.length > 0) {
+    problems.push(
+      rowProblem('missing-barcode', noBarcode, ': missing barcode.')
     );
   }
 

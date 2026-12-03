@@ -165,12 +165,10 @@ describe('Deleting rows in the accession upload preview', () => {
 
   it('deletes the rows with empty cells, keeps the other row numbers, and uploads the rest', async () => {
     const { user } = await openUpload('P.xlsx', withBlanks);
-    expect(problemList()).toHaveTextContent(
-      'Rows 3 and 5: empty barcode or accession.'
-    );
+    expect(problemList()).toHaveTextContent('Rows 3 and 5: blank rows.');
     expect(uploadButton()).toBeDisabled();
 
-    await user.click(screen.getByRole('button', { name: 'Delete rows' }));
+    await user.click(screen.getByRole('button', { name: 'Delete blank rows' }));
     expect(row(3)).not.toBeInTheDocument();
     expect(row(5)).not.toBeInTheDocument();
     expect(row(4)).toHaveTextContent('4');
@@ -187,30 +185,54 @@ describe('Deleting rows in the accession upload preview', () => {
     );
   });
 
-  it('"Delete rows" deletes every listed row, also past the first 10', async () => {
+  it('"Delete blank rows" deletes every listed row, also past the first 10', async () => {
     const rows: string[][] = [
       ['Barcode', 'Line'],
       ['P-2', 'Col-0'],
     ];
     for (let i = 0; i < 13; i++) rows.push(['', '']);
     const { user } = await openUpload('P.xlsx', rows);
-    expect(problemList()).toHaveTextContent(
-      'and 3 more: empty barcode or accession.'
-    );
-    await user.click(screen.getByRole('button', { name: 'Delete rows' }));
+    expect(problemList()).toHaveTextContent('and 3 more: blank rows.');
+    await user.click(screen.getByRole('button', { name: 'Delete blank rows' }));
     expect(problemList()).not.toBeInTheDocument();
     expect(shown()).toHaveTextContent('Rows 1–1 of 1');
+  });
+
+  it('keeps half-filled rows out of "Delete blank rows": they are plants to fix', async () => {
+    const { user } = await openUpload('P.xlsx', [
+      ['Barcode', 'Line'],
+      ['P-2', 'Col-0'],
+      ['', ''],
+      ['P-4', ''],
+      ['', 'Ler'],
+    ]);
+    const list = problemList()!;
+    expect(list).toHaveTextContent('Row 3: blank row.');
+    expect(list).toHaveTextContent('Row 4: missing accession.');
+    expect(list).toHaveTextContent('Row 5: missing barcode.');
+    expect(screen.getByTestId('cell-4-accession')).toHaveAttribute(
+      'title',
+      'Missing'
+    );
+    expect(screen.getByTestId('cell-4-barcode')).not.toHaveAttribute('title');
+    expect(
+      within(list).getAllByRole('button', { name: /^Delete/ })
+    ).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'Delete blank row' }));
+    expect(row(3)).not.toBeInTheDocument();
+    expect(row(4)).toBeInTheDocument();
+    expect(row(5)).toBeInTheDocument();
+    expect(uploadButton()).toBeDisabled();
   });
 
   it('deletes one row with its × button', async () => {
     const { user } = await openUpload('P.xlsx', withBlanks);
     await user.click(screen.getByRole('button', { name: 'Delete row 3' }));
     expect(row(3)).not.toBeInTheDocument();
-    expect(problemList()).toHaveTextContent(
-      'Row 5: empty barcode or accession.'
-    );
+    expect(problemList()).toHaveTextContent('Row 5: blank row.');
     expect(
-      screen.getByRole('button', { name: 'Delete row' })
+      screen.getByRole('button', { name: 'Delete blank row' })
     ).toBeInTheDocument();
   });
 

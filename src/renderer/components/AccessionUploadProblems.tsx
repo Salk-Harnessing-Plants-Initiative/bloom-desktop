@@ -1,7 +1,8 @@
 /**
  * The upload preview's problem list: the first 10 problems, each row number a link to
- * that row, then "…and N more problems." Rows with empty cells can all be deleted
- * from the upload with one button. The main process's refusal still names every one.
+ * that row, then "…and N more problems." Blank rows can all be deleted from the
+ * upload with one button; a half-filled row is a plant, deleted only one at a time.
+ * The main process's refusal still names every problem.
  */
 
 import { Fragment } from 'react';
@@ -90,14 +91,14 @@ export function AccessionUploadProblems({
                 {p.after}
               </>
             )}
-            {p.kind === 'empty-cells' && (
+            {p.kind === 'blank-rows' && (
               <button
                 type="button"
                 disabled={disabled}
                 onClick={() => onDeleteRows(p.rows)}
                 className="ml-2 rounded border border-red-300 bg-white px-2 py-0.5 text-xs text-red-700 hover:bg-red-100 disabled:opacity-50"
               >
-                {p.rows.length === 1 ? 'Delete row' : 'Delete rows'}
+                {p.rows.length === 1 ? 'Delete blank row' : 'Delete blank rows'}
               </button>
             )}
           </li>

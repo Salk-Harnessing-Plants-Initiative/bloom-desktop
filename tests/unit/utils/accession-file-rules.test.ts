@@ -126,34 +126,50 @@ describe('rowProblems', () => {
     ]);
   });
 
-  it('refuses rows with an empty barcode, accession or both, fully empty rows included', () => {
+  it('keeps blank rows, missing accessions and missing barcodes apart', () => {
     expect(
       rowProblems([
         row(5, '', ''),
+        row(6, ' ', ''),
         row(7, 'STL-007', ''),
         row(8, '', 'Col-0'),
         row(9, 'STL-009', 'Ler'),
       ])
     ).toEqual([
       {
-        kind: 'empty-cells',
-        message: 'Rows 5, 7 and 8: empty barcode or accession.',
-        rows: [5, 7, 8],
+        kind: 'blank-rows',
+        message: 'Rows 5 and 6: blank rows.',
+        rows: [5, 6],
         before: '',
-        after: ': empty barcode or accession.',
+        after: ': blank rows.',
+      },
+      {
+        kind: 'missing-accession',
+        message: 'Row 7: missing accession.',
+        rows: [7],
+        before: '',
+        after: ': missing accession.',
+      },
+      {
+        kind: 'missing-barcode',
+        message: 'Row 8: missing barcode.',
+        rows: [8],
+        before: '',
+        after: ': missing barcode.',
       },
     ]);
   });
 
-  it('says "Row 5" for one empty row', () => {
+  it('says "blank row" for one blank row', () => {
     expect(rowProblems([row(5, '', ''), row(6, 'A', 'B')])[0].message).toBe(
-      'Row 5: empty barcode or accession.'
+      'Row 5: blank row.'
     );
   });
 
   it('treats surrounding spaces as empty, not as part of a barcode', () => {
     expect(kinds([row(2, '  STL-001 ', ' Col-0 ')])).toEqual([]);
-    expect(kinds([row(2, '   ', 'Col-0')])).toEqual(['empty-cells']);
+    expect(kinds([row(2, '   ', 'Col-0')])).toEqual(['missing-barcode']);
+    expect(kinds([row(2, 'STL-001', '  ')])).toEqual(['missing-accession']);
   });
 
   it('refuses a file with no rows', () => {
@@ -161,12 +177,16 @@ describe('rowProblems', () => {
   });
 
   it('splits each row problem around its row list, for the page to link the rows', () => {
-    for (const p of rowProblems([
+    const problems = rowProblems([
       row(2, 'STL 1', 'Col-0'),
       row(3, 'STL-2', 'Col-0'),
       row(4, 'stl-2', 'Col-0'),
       row(5, '', ''),
-    ])) {
+      row(6, 'STL-6', ''),
+      row(7, '', 'Col-0'),
+    ]);
+    expect(problems).toHaveLength(5);
+    for (const p of problems) {
       const rows =
         p.before === '' ? describeRows(p.rows, true) : describeRows(p.rows);
       expect(`${p.before}${rows}${p.after}`).toBe(p.message);

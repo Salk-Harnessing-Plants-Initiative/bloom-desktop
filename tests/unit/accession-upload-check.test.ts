@@ -46,7 +46,7 @@ describe('accessionUploadRefusal', () => {
     );
     expect(refusal).toBe(
       'The file name "STL soy.xlsx" can\'t contain spaces. Use letters, digits, - and _, ending in .xlsx or .xls. ' +
-        'Row 7: empty barcode or accession. ' +
+        'Row 7: missing accession. ' +
         'Row 4: barcode can only use letters, digits, - and _.'
     );
   });
@@ -76,7 +76,7 @@ describe('accessionUploadRefusal', () => {
         good[0],
         { plant_barcode: ' ', accession_name: '', row: 9 },
       ])
-    ).toBe('Row 9: empty barcode or accession.');
+    ).toBe('Row 9: blank row.');
   });
 
   it('returns the checked rows to save: trimmed, numbered, with the trimmed name', async () => {

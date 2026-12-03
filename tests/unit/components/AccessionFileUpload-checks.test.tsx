@@ -99,7 +99,7 @@ describe('AccessionFileUpload checks', () => {
     expect(uploadButton()).toBeDisabled();
   });
 
-  it('lists duplicate barcodes and rows with empty cells, fully empty rows included', async () => {
+  it('lists duplicate barcodes, blank rows and missing accessions apart', async () => {
     await open('Mixed.xlsx', [
       ['Barcode', 'Line'],
       ['STL-001', 'Col-0'],
@@ -107,18 +107,20 @@ describe('AccessionFileUpload checks', () => {
       ['', ''],
       ['STL-004', ''],
     ]);
-    expect(problems()).toHaveTextContent(
-      'Rows 4 and 5: empty barcode or accession.'
-    );
+    expect(problems()).toHaveTextContent('Row 4: blank row.');
+    expect(problems()).toHaveTextContent('Row 5: missing accession.');
     expect(problems()).toHaveTextContent(
       'Rows 2 and 3: duplicate barcode "STL-001".'
     );
     expect(screen.getByTestId('cell-5-accession')).toHaveAttribute(
       'title',
-      'Empty'
+      'Missing'
     );
     expect(screen.getByTestId('cell-5-barcode')).not.toHaveAttribute('title');
-    expect(screen.getByTestId('cell-4-barcode')).toHaveAttribute('title');
+    expect(screen.getByTestId('cell-4-barcode')).toHaveAttribute(
+      'title',
+      'Blank row'
+    );
     expect(uploadButton()).toBeDisabled();
   });
 
