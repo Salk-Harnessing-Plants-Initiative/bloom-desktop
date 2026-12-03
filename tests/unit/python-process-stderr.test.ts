@@ -176,4 +176,50 @@ describe('PythonProcess: stderr', () => {
     expect(message).toMatch(/exited with code 1/);
     expect(message).not.toContain('old process warning');
   });
+
+  it("waits for Python's last stderr after it exits, so the message says why", async () => {
+    Object.assign(child.stderr, { readableEnded: false, destroyed: false });
+    const scan = python.sendCommand({ command: 'scanner', action: 'scan' });
+    stderr(child, 'Traceback (most recent call last):\n');
+    exitChild(child, 1);
+    // The last line arrives after 'exit', as Node allows.
+    stderr(child, 'CameraError: device lost\n');
+    child.stderr.emit('end');
+
+    await expect(scan).rejects.toThrow(
+      /exited with code 1.*CameraError: device lost/
+    );
+  });
+
+  it('fails the waiting commands after a short wait if stderr never ends', async () => {
+    Object.assign(child.stderr, { readableEnded: false, destroyed: false });
+    const scan = python.sendCommand({ command: 'scanner', action: 'scan' });
+    const outcome = scan.then(
+      () => 'resolved',
+      (error: Error) => error.message
+    );
+    exitChild(child, 1);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await outcome).toBe('Python process exited with code 1');
+  });
+
+  it("ignores an old process's stderr after a restart", async () => {
+    const old = child;
+    python.stop();
+    const restarted = python.start();
+    const next = latestChild();
+    stdout(next, 'STATUS:IPC handler ready\n');
+    await restarted;
+
+    stderr(old, 'OldError: the old process is shutting down\n');
+    const scan = python.sendCommand({ command: 'scanner', action: 'scan' });
+    exitChild(next, 1);
+
+    const message = await scan.then(
+      () => '',
+      (error: Error) => error.message
+    );
+    expect(message).toBe('Python process exited with code 1');
+  });
 });

@@ -29,6 +29,14 @@ import { fakeScannerDb } from './helpers/fake-scanner-db';
 
 const FRAMES = 72;
 
+/** Writes frame files 001.png to `count` into `dir`, plus a file that isn't a frame. */
+function writeFrames(dir: string, count: number) {
+  for (let i = 1; i <= count; i++) {
+    fs.writeFileSync(path.join(dir, `${String(i).padStart(3, '0')}.png`), '');
+  }
+  fs.writeFileSync(path.join(dir, 'preview.jpg'), '');
+}
+
 function buildSettings(outputDir: string): ScannerSettings {
   return {
     camera: { exposure_time: 10000, gain: 100, gamma: 1.0 },
@@ -93,12 +101,15 @@ describe('ScannerProcess: a failed scan marks metadata.json (#287)', () => {
 
   it('marks a scan whose result failed, keeping every other field', async () => {
     const error = 'Only 31/72 frames captured';
-    scanResponse = async () => ({
-      success: false,
-      frames_captured: 31,
-      output_path: outputDir,
-      error,
-    });
+    scanResponse = async () => {
+      writeFrames(outputDir, 31);
+      return {
+        success: false,
+        frames_captured: 31,
+        output_path: outputDir,
+        error,
+      };
+    };
     await scanner.initialize(buildSettings(outputDir));
 
     const result = await scanner.scan();
@@ -116,8 +127,31 @@ describe('ScannerProcess: a failed scan marks metadata.json (#287)', () => {
     expect(errorEvents).toEqual([error]);
   });
 
+  it("counts the frame files on disk, not Python's count, which stays 0 when one save fails", async () => {
+    const error = 'Scan failed: [Errno 28] No space left on device';
+    scanResponse = async () => {
+      writeFrames(outputDir, 71);
+      return {
+        success: false,
+        frames_captured: 0,
+        output_path: outputDir,
+        error,
+      };
+    };
+    await scanner.initialize(buildSettings(outputDir));
+
+    await scanner.scan();
+
+    expect(readMetadata()).toMatchObject({
+      scan_failed: true,
+      frames_captured: 71,
+      scan_error: error,
+    });
+  });
+
   it('marks a scan that failed because Python stopped, and still reports the failure', async () => {
     scanResponse = async () => {
+      writeFrames(outputDir, 12);
       throw new Error('Python process exited with code 1: CameraError: lost');
     };
     await scanner.initialize(buildSettings(outputDir));
@@ -131,7 +165,7 @@ describe('ScannerProcess: a failed scan marks metadata.json (#287)', () => {
     expect(metadata.scan_error).toBe(
       'Python process exited with code 1: CameraError: lost'
     );
-    expect(metadata.frames_captured).toBeUndefined();
+    expect(metadata.frames_captured).toBe(12);
   });
 
   it("doesn't mark a successful scan", async () => {

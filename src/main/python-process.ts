@@ -20,7 +20,7 @@
 
 import { ChildProcess, spawn } from 'child_process';
 import { EventEmitter } from 'events';
-import { PythonStderr } from './python-stderr';
+import { afterStreamEnds, PythonStderr } from './python-stderr';
 
 // Timeout configuration
 // Windows requires much longer timeout due to antivirus scanning and DLL loading of PyInstaller executables
@@ -121,8 +121,13 @@ export class PythonProcess extends EventEmitter {
     });
   }
 
-  private rejectAllPending(error: Error): void {
-    for (const [id, pending] of this.pendingRequests) {
+  private rejectAllPending(
+    error: Error,
+    ids: number[] = [...this.pendingRequests.keys()]
+  ): void {
+    for (const id of ids) {
+      const pending = this.pendingRequests.get(id);
+      if (!pending) continue;
       clearTimeout(pending.timeoutId);
       this.pendingRequests.delete(id);
       pending.reject(error);
@@ -181,11 +186,18 @@ export class PythonProcess extends EventEmitter {
           // a rejection to the new generation's in-flight requests.
           if (myGeneration !== this.generation) return;
 
-          // Reject every in-flight command immediately rather than leaving
-          // each one to individually time out — the process is confirmed
-          // gone, so no pending command will ever get a real response.
+          // Reject every in-flight command rather than leaving each one to time
+          // out — the process is gone, so none will get a real response. First
+          // let its last stderr arrive, so the message can say why (#530).
+          const stderrStream = this.process?.stderr;
+          const orphaned = [...this.pendingRequests.keys()];
           this.process = null;
-          this.rejectAllPending(new Error(this.stderr.exitMessage(code)));
+          afterStreamEnds(stderrStream, () =>
+            this.rejectAllPending(
+              new Error(this.stderr.exitMessage(code)),
+              orphaned
+            )
+          );
           this.emit('exit', code);
         });
 

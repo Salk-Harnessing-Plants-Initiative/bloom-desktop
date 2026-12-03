@@ -53,12 +53,11 @@ export interface ScanMetadataJson {
    */
   deleted?: boolean;
   /**
-   * Set to true when the scan failed after this file was written (#287): the folder
-   * holds fewer frames than `num_frames`, or none. Absent means not failed — use
-   * isScanMetadataFailed().
+   * Set to true when the scan didn't complete after this file was written, and wasn't
+   * saved to the database (#287). Absent means not failed — use isScanMetadataFailed().
    */
   scan_failed?: boolean;
-  /** The frames saved before a failed scan stopped, when Python reported it. */
+  /** The frame files (NNN.png) in the folder when a failed scan was marked. */
   frames_captured?: number;
   /** Why a failed scan failed. */
   scan_error?: string;
@@ -70,6 +69,12 @@ export interface ScanMetadataJson {
  */
 export function isScanMetadataDeleted(json: ScanMetadataJson): boolean {
   return json.deleted === true;
+}
+
+/** Why a scan failed, and the frame files it left. */
+export interface ScanFailure {
+  error: string;
+  framesCaptured?: number;
 }
 
 /**
@@ -205,7 +210,7 @@ export function markMetadataDeleted(outputDir: string): void {
  */
 export function markMetadataScanFailed(
   outputDir: string,
-  failure: { error: string; framesCaptured?: number }
+  failure: ScanFailure
 ): void {
   const finalPath = path.join(outputDir, 'metadata.json');
   const existing: ScanMetadataJson = JSON.parse(
