@@ -404,7 +404,7 @@ test.describe('Renderer Database IPC - Accessions', () => {
       return (
         window as WindowWithElectron
       ).electron.database.accessions.createWithMappings(
-        { name: 'Accession with Mappings' },
+        { name: 'Accession_with_Mappings.xlsx' },
         [
           {
             plant_barcode: 'PLANT001',
@@ -419,12 +419,12 @@ test.describe('Renderer Database IPC - Accessions', () => {
     });
 
     expect(result.success).toBe(true);
-    expect(result.data.name).toBe('Accession with Mappings');
+    expect(result.data.name).toBe('Accession_with_Mappings.xlsx');
     expect(result.data.mappingCount).toBe(2);
 
     // Verify in database
     const accession = await prisma.accessions.findFirst({
-      where: { name: 'Accession with Mappings' },
+      where: { name: 'Accession_with_Mappings.xlsx' },
       include: { mappings: true },
     });
     expect(accession).toBeDefined();

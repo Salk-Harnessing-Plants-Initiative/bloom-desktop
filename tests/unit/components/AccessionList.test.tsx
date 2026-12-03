@@ -37,6 +37,7 @@ beforeEach(() => {
         ...win.electron?.database?.accessions,
         getMappings: mockGetMappings,
         update: mockUpdate,
+        scannedBarcodes: vi.fn().mockResolvedValue({ success: true, data: [] }),
       },
     },
   };

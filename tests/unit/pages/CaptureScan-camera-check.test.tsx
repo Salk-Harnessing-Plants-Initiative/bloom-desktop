@@ -158,6 +158,11 @@ beforeEach(() => {
 // on slow CI runners
 const START_ENABLED_TIMEOUT_MS = 5000;
 
+// Each test chains several of those waits (Capture Scan, Camera Settings, back again),
+// so a test as a whole needs longer than Vitest's 5 s default, or a slow runner cuts it
+// off while it is still passing.
+const TEST_TIMEOUT_MS = 20000;
+
 const KCS_SETTINGS = {
   ...CHECKED_TODAY_STATUS.current!,
   id: 'cam-kcs',
@@ -216,7 +221,9 @@ function setCameraApi(status: ExperimentCameraSettingsStatus) {
   return cameraApi;
 }
 
-describe('Capture Scan and the experiment camera settings (#483)', () => {
+const SUITE = 'Capture Scan and the experiment camera settings (#483)';
+
+describe(SUITE, { timeout: TEST_TIMEOUT_MS }, () => {
   it("asks for a check on Camera Settings when this phenotyper hasn't checked them today, and Start Scan waits", async () => {
     setCameraApi(NOT_CHECKED_TODAY);
     renderPage();
@@ -250,7 +257,10 @@ describe('Capture Scan and the experiment camera settings (#483)', () => {
     cameraApi.status
       .mockResolvedValueOnce({ success: true, data: NOT_CHECKED_TODAY })
       .mockResolvedValue({ success: true, data: CHECKED_TODAY });
-    cameraApi.confirm.mockResolvedValue({ success: true, data: CHECKED_TODAY });
+    cameraApi.confirm.mockResolvedValue({
+      success: true,
+      data: CHECKED_TODAY,
+    });
     renderPage();
 
     fireEvent.click(await screen.findByRole('link', { name: 'Verify' }));
@@ -370,7 +380,11 @@ describe('Capture Scan and the experiment camera settings (#483)', () => {
   });
 
   it('asks to set camera settings for an experiment that has none yet', async () => {
-    setCameraApi({ current: null, confirmedToday: false, changedToday: null });
+    setCameraApi({
+      current: null,
+      confirmedToday: false,
+      changedToday: null,
+    });
     renderPage();
     await waitFor(() =>
       expect(screen.getByTestId('experiment-camera-summary')).toHaveTextContent(

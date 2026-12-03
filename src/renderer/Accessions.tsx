@@ -110,12 +110,14 @@ export function Accessions() {
 
   return (
     // The page fills the window: Upload keeps its height at the bottom and Browse
-    // takes the rest, its list growing with the window and scrolling.
+    // takes the rest, its list growing with the window and scrolling. The list keeps
+    // a height of its own, so in a short window the page scrolls instead of the list
+    // being squeezed to nothing under Upload.
     <div className="flex min-h-full flex-col p-6">
       <h1 className="text-2xl font-bold mb-6">Accessions</h1>
 
       <section
-        className={`${SECTION} mb-6 flex min-h-64 flex-1 basis-0 flex-col`}
+        className={`${SECTION} mb-6 flex flex-1 basis-0 flex-col`}
         data-testid="browse-section"
       >
         <div className="mb-1 flex flex-wrap items-center gap-3">
@@ -139,8 +141,9 @@ export function Accessions() {
           )}
         </div>
         <p className="mb-2 text-xs text-gray-600">
-          You can edit your files here: rename a file, change a plant&apos;s
-          accession, or delete a file.
+          You can edit your files here: rename a file, fix a plant&apos;s
+          barcode or accession until it&apos;s scanned, or delete a file that
+          has no scans yet.
         </p>
 
         {plantSearchError && (
@@ -185,7 +188,7 @@ export function Accessions() {
           // Stays mounted while searching, so an opened file stays open and a file
           // linked from Experiments isn't reopened on every pause in typing.
           <div
-            className="min-h-0 flex-1 overflow-auto"
+            className="min-h-48 flex-1 overflow-auto"
             data-testid="accession-files"
           >
             <AccessionList
@@ -206,7 +209,10 @@ export function Accessions() {
 
       <section className={SECTION} data-testid="upload-section">
         <h2 className="text-xs font-bold mb-3">Upload Accession File</h2>
-        <AccessionFileUpload onUploadComplete={fetchAccessions} />
+        <AccessionFileUpload
+          onUploadComplete={fetchAccessions}
+          existingNames={accessions.map((a) => a.name)}
+        />
       </section>
     </div>
   );

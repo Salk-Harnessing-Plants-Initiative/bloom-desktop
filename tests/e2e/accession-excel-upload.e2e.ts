@@ -34,6 +34,8 @@ import {
 } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
 import * as path from 'path';
+import * as os from 'os';
+import * as XLSX from 'xlsx';
 import * as fs from 'fs';
 import { closeElectronApp } from './helpers/electron-cleanup';
 import { waitForAppReady } from './helpers/app-ready';
@@ -516,7 +518,7 @@ test.describe('Column Highlighting', () => {
 // ============================================
 
 test.describe('Preview Table', () => {
-  test('should display preview table with first 20 rows', async () => {
+  test('should display preview table with every row', async () => {
     await navigateToAccessions();
 
     const fileInput = window.locator('input[type="file"]');
@@ -539,7 +541,7 @@ test.describe('Preview Table', () => {
     ).toBeVisible();
   });
 
-  test('should limit preview to 20 rows for large files', async () => {
+  test('should show every row of a large file, so all can be checked', async () => {
     await navigateToAccessions();
 
     const fileInput = window.locator('input[type="file"]');
@@ -557,8 +559,8 @@ test.describe('Preview Table', () => {
     // Should show first few rows
     await expect(window.getByText('PLANT-0001')).toBeVisible();
 
-    // Should NOT show rows beyond 20 (large-batch has 250 rows)
-    await expect(window.getByText('PLANT-0025')).not.toBeVisible();
+    // Every row is in the preview (large-batch has 250 rows).
+    await expect(previewTable.getByText('PLANT-0250')).toBeAttached();
   });
 
   test('should handle empty cells gracefully', async () => {
@@ -584,6 +586,53 @@ test.describe('Preview Table', () => {
 // ============================================
 // Upload Processing Tests
 // ============================================
+
+test.describe('Upload Checks', () => {
+  test('should hold a barcode a scan could never match until it is fixed in the preview', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bloom-upload-check-'));
+    const file = path.join(dir, 'Fix_me.xlsx');
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.aoa_to_sheet([
+        ['Barcode', 'Line'],
+        ['STL-001', 'Col-0'],
+        ['STL 002', 'Ler'],
+      ]),
+      'Sheet1'
+    );
+    XLSX.writeFile(wb, file);
+
+    await navigateToAccessions();
+    await window.locator('input[type="file"]').setInputFiles(file);
+    await window
+      .locator('[data-testid="plant-id-selector"]')
+      .selectOption('Barcode');
+    await window
+      .locator('[data-testid="accession-selector"]')
+      .selectOption('Line');
+
+    const problems = window.locator('[data-testid="upload-problems"]');
+    await expect(problems).toContainText('row 3');
+    const upload = window.locator('[data-testid="upload-button"]');
+    await expect(upload).toBeDisabled();
+
+    await window.locator('[data-testid="cell-3-barcode"]').click();
+    const input = window.getByRole('textbox', { name: 'Row 3 plant barcode' });
+    await input.fill('STL-002');
+    await input.press('Enter');
+    await expect(problems).toHaveCount(0);
+    await upload.click();
+    await expect(window.getByText(/done.*upload/i)).toBeVisible({
+      timeout: 10000,
+    });
+
+    const saved = await prisma.plantAccessionMappings.findMany({
+      orderBy: { plant_barcode: 'asc' },
+    });
+    expect(saved.map((m) => m.plant_barcode)).toEqual(['STL-001', 'STL-002']);
+  });
+});
 
 test.describe('Upload Processing', () => {
   test('should upload mappings and create accession', async () => {
@@ -658,7 +707,9 @@ test.describe('Upload Processing', () => {
     await navigateToAccessions();
 
     // Initially no accessions
-    await expect(window.getByText(/no accessions/i)).toBeVisible();
+    await expect(
+      window.getByText('No accession files yet. Upload one below.')
+    ).toBeVisible();
 
     const fileInput = window.locator('input[type="file"]');
     await fileInput.setInputFiles(SINGLE_SHEET_FILE);
@@ -911,7 +962,9 @@ test.describe('Real-World Data Upload', () => {
     await navigateToAccessions();
 
     // Initially no accessions
-    await expect(window.getByText(/no accessions/i)).toBeVisible();
+    await expect(
+      window.getByText('No accession files yet. Upload one below.')
+    ).toBeVisible();
 
     const fileInput = window.locator('input[type="file"]');
     await fileInput.setInputFiles(REAL_DATA_FILE);

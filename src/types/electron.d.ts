@@ -632,7 +632,12 @@ export interface DatabaseAPI {
     ) => Promise<DatabaseResponse<Accessions>>;
     createWithMappings: (
       accessionData: { name: string },
-      mappings: { plant_barcode: string; accession_name?: string }[]
+      /** `row`: the spreadsheet row, so a refusal can name it. */
+      mappings: {
+        plant_barcode: string;
+        accession_name?: string;
+        row?: number;
+      }[]
     ) => Promise<DatabaseResponse<Accessions & { mappingCount: number }>>;
     getMappings: (
       accessionId: string
@@ -648,7 +653,7 @@ export interface DatabaseAPI {
     delete: (id: string) => Promise<DatabaseResponse<Accessions>>;
     updateMapping: (
       mappingId: string,
-      data: { accession_name: string }
+      data: { plant_barcode?: string; accession_name?: string }
     ) => Promise<
       DatabaseResponse<{
         id: string;
@@ -656,6 +661,10 @@ export interface DatabaseAPI {
         accession_name: string;
       }>
     >;
+    /** Barcodes of this file already scanned (lowercase); their rows are locked. */
+    scannedBarcodes: (
+      accessionId: string
+    ) => Promise<DatabaseResponse<string[]>>;
     getPlantBarcodes: (
       accessionId: string
     ) => Promise<DatabaseResponse<string[]>>;

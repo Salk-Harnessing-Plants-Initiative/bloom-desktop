@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { AccessionLinkedExperiments } from './AccessionLinkedExperiments';
+import {
+  AccessionMappingsTable,
+  type PlantMapping,
+} from './AccessionMappingsTable';
 import { isAccessionDeleteRefusal } from '../../utils/accession-delete-refusal';
 
 interface Experiment {
@@ -12,12 +16,6 @@ interface Accession {
   name: string;
   createdAt: Date | string;
   experiments?: Experiment[];
-}
-
-interface PlantMapping {
-  id: string;
-  plant_barcode: string;
-  accession_name: string;
 }
 
 interface AccessionListProps {
@@ -51,10 +49,6 @@ export function AccessionList({
   const [mappingsLoading, setMappingsLoading] = useState<
     Record<string, boolean>
   >({});
-
-  // Inline mapping edit state
-  const [editingMappingId, setEditingMappingId] = useState<string | null>(null);
-  const [editingAccessionName, setEditingAccessionName] = useState('');
 
   const handleExpand = async (accession: Accession, keepOpen = false) => {
     const newExpandedId =
@@ -161,48 +155,6 @@ export function AccessionList({
     }
   };
 
-  // Inline mapping editing handlers
-  const handleMappingEditStart = (mapping: PlantMapping) => {
-    setEditingMappingId(mapping.id);
-    setEditingAccessionName(mapping.accession_name || '');
-  };
-
-  const handleMappingEditSave = async (
-    accessionId: string,
-    mappingId: string
-  ) => {
-    if (!editingAccessionName.trim()) {
-      setEditingMappingId(null);
-      return;
-    }
-
-    const result = await window.electron.database.accessions.updateMapping(
-      mappingId,
-      { accession_name: editingAccessionName.trim() }
-    );
-
-    if (result.success) {
-      // Update local state
-      setMappings((prev) => ({
-        ...prev,
-        [accessionId]: prev[accessionId].map((m) =>
-          m.id === mappingId
-            ? { ...m, accession_name: editingAccessionName.trim() }
-            : m
-        ),
-      }));
-      setEditingMappingId(null);
-    } else {
-      // eslint-disable-next-line no-alert
-      alert(`Failed to update mapping: ${result.error || 'Unknown error'}`);
-    }
-  };
-
-  const handleMappingEditCancel = () => {
-    setEditingMappingId(null);
-    setEditingAccessionName('');
-  };
-
   if (accessions.length === 0) {
     return <div className="text-sm text-gray-500 italic">{emptyText}</div>;
   }
@@ -298,74 +250,18 @@ export function AccessionList({
                   {/* Mappings table */}
                   {mappings[accession.id] &&
                     mappings[accession.id].length > 0 && (
-                      <div className="max-h-48 overflow-y-auto border border-gray-200 rounded-md bg-white">
-                        <table
-                          data-testid="mappings-table"
-                          className="w-full text-xs"
-                        >
-                          <thead className="bg-gray-100 sticky top-0">
-                            <tr>
-                              <th className="px-2 py-1 text-left font-medium text-gray-700">
-                                Plant Barcode
-                              </th>
-                              <th className="px-2 py-1 text-left font-medium text-gray-700">
-                                Accession
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {mappings[accession.id].map((mapping) => (
-                              <tr
-                                key={mapping.id}
-                                className="border-t border-gray-100 hover:bg-gray-50"
-                              >
-                                <td className="px-2 py-1">
-                                  {mapping.plant_barcode}
-                                </td>
-                                <td
-                                  className="px-2 py-1 cursor-pointer"
-                                  onClick={() =>
-                                    handleMappingEditStart(mapping)
-                                  }
-                                >
-                                  {editingMappingId === mapping.id ? (
-                                    <input
-                                      type="text"
-                                      value={editingAccessionName}
-                                      onChange={(e) =>
-                                        setEditingAccessionName(e.target.value)
-                                      }
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                          handleMappingEditSave(
-                                            accession.id,
-                                            mapping.id
-                                          );
-                                        } else if (e.key === 'Escape') {
-                                          handleMappingEditCancel();
-                                        }
-                                      }}
-                                      onBlur={() =>
-                                        handleMappingEditSave(
-                                          accession.id,
-                                          mapping.id
-                                        )
-                                      }
-                                      className="w-full px-1 py-0.5 border border-lime-400 rounded text-xs focus:outline-none focus:ring-1 focus:ring-lime-500"
-                                      autoFocus
-                                      onClick={(e) => e.stopPropagation()}
-                                    />
-                                  ) : (
-                                    <span className="hover:text-lime-600">
-                                      {mapping.accession_name || '—'}
-                                    </span>
-                                  )}
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                      <AccessionMappingsTable
+                        accessionId={accession.id}
+                        mappings={mappings[accession.id]}
+                        onSaved={(saved) =>
+                          setMappings((prev) => ({
+                            ...prev,
+                            [accession.id]: prev[accession.id].map((m) =>
+                              m.id === saved.id ? saved : m
+                            ),
+                          }))
+                        }
+                      />
                     )}
 
                   {/* Action buttons */}

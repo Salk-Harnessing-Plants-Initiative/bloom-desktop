@@ -7,6 +7,11 @@
 
 import { ipcMain, BrowserWindow } from 'electron';
 import { accessionDeleteRefusal } from './accession-delete-guard';
+import { updateAccessionMapping } from './accession-mapping-edit';
+import {
+  accessionUploadRefusal,
+  type UploadedMapping,
+} from './accession-upload-check';
 import { getDatabase } from './database';
 import { scanListWhere } from './scan-filters';
 import type { Prisma, PrismaClient } from '@prisma/client';
@@ -1943,13 +1948,21 @@ export function registerDatabaseHandlers(deps: {
     async (
       _event,
       accessionData: { name: string },
-      mappings: { plant_barcode: string; accession_name?: string }[]
+      mappings: UploadedMapping[]
     ): Promise<DatabaseResponse> => {
       try {
+        // The upload's checks run again here, so nothing invalid is ever saved.
+        const refusal = await accessionUploadRefusal(
+          db,
+          accessionData,
+          mappings
+        );
+        if (refusal) return { success: false, error: refusal };
+
         // Create accession with plant mappings in atomic transaction
         const result = await db.$transaction(async (tx) => {
           const accession = await tx.accessions.create({
-            data: { name: accessionData.name },
+            data: { name: accessionData.name.trim() },
           });
 
           // Process mappings in batches of 100
@@ -1961,8 +1974,8 @@ export function registerDatabaseHandlers(deps: {
             await tx.plantAccessionMappings.createMany({
               data: batch.map((m) => ({
                 accession_file_id: accession.id,
-                plant_barcode: m.plant_barcode,
-                accession_name: m.accession_name ?? null,
+                plant_barcode: m.plant_barcode.trim(),
+                accession_name: m.accession_name?.trim() ?? null,
               })),
             });
             totalCreated += batch.length;
@@ -2092,36 +2105,19 @@ export function registerDatabaseHandlers(deps: {
     'db:accessions:updateMapping',
     async (
       _event,
-      mappingId: string,
-      data: { accession_name: string }
+      mappingId: unknown,
+      data: unknown
     ): Promise<DatabaseResponse> => {
-      try {
-        if (!data.accession_name || data.accession_name.trim() === '') {
-          return {
-            success: false,
-            error: 'Accession name cannot be empty',
-          };
-        }
-
-        const mapping = await db.plantAccessionMappings.update({
-          where: { id: mappingId },
-          data: { accession_name: data.accession_name.trim() },
-        });
-
+      // A plant can change only until it's scanned; edits follow the upload rules.
+      const result = await updateAccessionMapping({ db }, mappingId, data);
+      if (result.success) {
         logDatabaseOperation(
           'UPDATE',
           'PlantAccessionMapping',
-          `id=${mappingId} accession_name="${data.accession_name}"`
+          `id=${String(mappingId)} plant_barcode="${result.data?.plant_barcode}" accession_name="${result.data?.accession_name}"`
         );
-
-        return { success: true, data: mapping };
-      } catch (error) {
-        console.error('[DB] Failed to update mapping:', error);
-        return {
-          success: false,
-          error: error instanceof Error ? error.message : 'Unknown error',
-        };
       }
+      return result;
     }
   );
 

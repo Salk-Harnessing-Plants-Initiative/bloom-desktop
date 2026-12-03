@@ -353,7 +353,12 @@ const databaseAPI: DatabaseAPI = {
       ipcRenderer.invoke('db:accessions:create', data),
     createWithMappings: (
       accessionData: { name: string },
-      mappings: { plant_barcode: string; accession_name?: string }[]
+      /** `row`: the spreadsheet row, so a refusal can name it. */
+      mappings: {
+        plant_barcode: string;
+        accession_name?: string;
+        row?: number;
+      }[]
     ) =>
       ipcRenderer.invoke(
         'db:accessions:createWithMappings',
@@ -365,8 +370,13 @@ const databaseAPI: DatabaseAPI = {
     update: (id: string, data: { name: string }) =>
       ipcRenderer.invoke('db:accessions:update', id, data),
     delete: (id: string) => ipcRenderer.invoke('db:accessions:delete', id),
-    updateMapping: (mappingId: string, data: { accession_name: string }) =>
-      ipcRenderer.invoke('db:accessions:updateMapping', mappingId, data),
+    updateMapping: (
+      mappingId: string,
+      data: { plant_barcode?: string; accession_name?: string }
+    ) => ipcRenderer.invoke('db:accessions:updateMapping', mappingId, data),
+    /** Barcodes of this file already scanned (lowercase); their rows are locked. */
+    scannedBarcodes: (accessionId: string) =>
+      ipcRenderer.invoke('db:accessions:scannedBarcodes', accessionId),
     getPlantBarcodes: (accessionId: string) =>
       ipcRenderer.invoke('db:accessions:getPlantBarcodes', accessionId),
     getAccessionNameByBarcode: (plantBarcode: string, experimentId: string) =>
