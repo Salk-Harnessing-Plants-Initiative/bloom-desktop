@@ -105,9 +105,13 @@ export function AccessionUploadPreview({
     () => new Set(problems.flatMap((p) => p.rows)),
     [problems]
   );
-  // The highlight goes once the row has no problem left, however it was fixed.
+  // The highlight goes once the row has no problem left, however it was fixed, and
+  // doesn't come back if the row breaks again: only a link click highlights a row.
   const highlighted =
     jumpedTo && problemRows.has(jumpedTo.row) ? jumpedTo.row : null;
+  useEffect(() => {
+    if (jumpedTo && !problemRows.has(jumpedTo.row)) setJumpedTo(null);
+  }, [jumpedTo, problemRows]);
   const problemsByPage = useMemo(() => {
     const byPage = new Map<number, number>();
     for (const row of problemRows) {
@@ -141,6 +145,12 @@ export function AccessionUploadPreview({
     setPage(Math.floor(index / ROWS_PER_PAGE));
     setJumpedTo((j) => ({ row, n: (j?.n ?? 0) + 1 }));
   };
+
+  // Every page opens at its first row. Declared before the jump below, so a link to a
+  // row on another page still ends at that row.
+  useEffect(() => {
+    if (tableRef.current) tableRef.current.scrollTop = 0;
+  }, [current]);
 
   // Scroll to the row on every link click, also a second click on the same row.
   useEffect(() => {
@@ -178,15 +188,15 @@ export function AccessionUploadPreview({
         problemsByPage={problemsByPage}
         onPage={setPage}
       />
-      {/* No scroll box of its own: the page scrolls, so a page of rows is read top to
-          bottom and Previous / Next always open a page at its first row. */}
+      {/* A box sized to the window, so both scrollbars stay in view on a wide sheet and
+          the column headings stay at the top. */}
       <div
         ref={tableRef}
         data-testid="preview-table"
-        className="overflow-x-auto rounded-md border border-gray-200"
+        className="max-h-[70vh] overflow-auto rounded-md border border-gray-200"
       >
         <table className="min-w-full text-sm">
-          <thead className="bg-gray-100">
+          <thead className="sticky top-0 z-10 bg-gray-100">
             <tr>
               <th className="border-b px-2 py-2 text-left text-xs font-medium text-gray-500">
                 Row

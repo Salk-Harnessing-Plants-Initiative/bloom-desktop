@@ -58,14 +58,26 @@ describe('Accession upload preview pages', () => {
     expect(pageButton('Next')).toBeDisabled();
   });
 
-  it('puts the pager above the table, which has no scroll box of its own', async () => {
+  it('puts the pager above the table, in a box sized to the window', async () => {
     await openUpload('P.xlsx', plantRows(250));
     const table = screen.getByTestId('preview-table');
     expect(
       pager().compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
-    // The page scrolls instead, so Previous / Next open a page at its first row.
-    expect(table.className).not.toMatch(/max-h-|overflow-auto|overflow-y/);
+    // Both scrollbars stay in view on a wide sheet, and the headings stay on top.
+    expect(table).toHaveClass('max-h-[70vh]', 'overflow-auto');
+    expect(table.querySelector('thead')).toHaveClass('sticky', 'top-0');
+  });
+
+  it('opens every page at its first row, wherever the last one was scrolled to', async () => {
+    const { user } = await openUpload('P.xlsx', plantRows(250));
+    const table = screen.getByTestId('preview-table');
+    table.scrollTop = 500;
+    await user.click(pageButton('Next')!);
+    expect(table.scrollTop).toBe(0);
+    table.scrollTop = 500;
+    await user.click(pageButton('Previous')!);
+    expect(table.scrollTop).toBe(0);
   });
 
   it('has no page buttons for 100 rows or fewer', async () => {
@@ -154,9 +166,9 @@ describe('Accession upload preview pages', () => {
   });
 
   it('scrolls to the row again when its link is clicked a second time', async () => {
-    const original = Element.prototype.scrollIntoView;
-    const scrolled = vi.fn();
-    Element.prototype.scrollIntoView = scrolled;
+    const scrolled = vi
+      .spyOn(Element.prototype, 'scrollIntoView')
+      .mockImplementation(() => undefined);
     try {
       const { user } = await openUpload(
         'P.xlsx',
@@ -169,7 +181,7 @@ describe('Accession upload preview pages', () => {
       await user.click(link);
       expect(scrolled).toHaveBeenCalledTimes(2);
     } finally {
-      Element.prototype.scrollIntoView = original;
+      scrolled.mockRestore();
     }
   });
 
@@ -191,6 +203,18 @@ describe('Accession upload preview pages', () => {
     await user.clear(input);
     await user.type(input, 'P-230{Enter}');
     await user.click(pageButton(/^Page 1/)!);
+    expect(row(4)).not.toHaveAttribute('data-highlighted');
+
+    // Breaking row 230 again doesn't bring the highlight back: only a click does.
+    await user.click(pageButton(/^Page 3/)!);
+    await user.click(screen.getByTestId('cell-230-barcode'));
+    const again = within(screen.getByTestId('cell-230-barcode')).getByRole(
+      'textbox'
+    );
+    await user.clear(again);
+    await user.type(again, 'P-4{Enter}');
+    await user.click(pageButton(/^Page 1/)!);
+    expect(problemList()).toHaveTextContent('Rows 4 and 230');
     expect(row(4)).not.toHaveAttribute('data-highlighted');
   });
 
