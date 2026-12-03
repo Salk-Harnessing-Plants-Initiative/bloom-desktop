@@ -5,8 +5,10 @@
  * Features:
  * - Sanitizes input (replaces + and spaces with _, strips other special chars)
  * - Shows autocomplete dropdown with matching barcodes from experiment's accession
- * - Validates barcode against accession's plant barcodes
- * - Auto-populates accession name via callback when valid barcode is selected
+ * - Validates barcode against accession's plant barcodes, ignoring case, and
+ *   calls onChange itself to change it to the file's spelling (#526)
+ * - Reports the plant's accession via onAccessionNameFound; the barcode only
+ *   passes once the accession is found
  * - Supports keyboard navigation (arrow keys, enter, escape)
  */
 
@@ -19,7 +21,10 @@ import {
 export interface PlantBarcodeInputProps {
   /** Current barcode value */
   value: string;
-  /** Callback when barcode changes */
+  /**
+   * Callback when barcode changes: when typed, or when the check changes it to the
+   * accession file's spelling
+   */
   onChange: (barcode: string) => void;
   /** Callback when accession name is found for the barcode */
   onAccessionNameFound?: (accessionName: string | null) => void;
@@ -96,7 +101,7 @@ export function PlantBarcodeInput({
   }, [value, plantBarcodes]);
 
   // Check the barcode, take the file's spelling, and find its accession (#526, #475)
-  const validationError = usePlantBarcodeCheck({
+  const { error: validationError, retryLookup } = usePlantBarcodeCheck({
     value,
     experimentId,
     accessionId,
@@ -246,10 +251,10 @@ export function PlantBarcodeInput({
           data-testid="plant-barcode-error"
         >
           {validationError}
-          {accessionId && listState === 'failed' && (
+          {accessionId && (listState === 'failed' || retryLookup) && (
             <button
               type="button"
-              onClick={retry}
+              onClick={retryLookup ?? retry}
               className="ml-2 underline text-red-700 hover:text-red-800"
               data-testid="plant-barcode-retry"
             >

@@ -19,7 +19,8 @@ export const BARCODE_MESSAGES = {
   emptyFile: 'This accession file has no plants.',
   notFound: 'Barcode not found in accession file',
   noAccession:
-    "No accession found for this plant in the experiment's accession file.",
+    'No accession for this plant in the accession file. Add it on the Accessions page, then scan again.',
+  lookupFailed: "Couldn't look up this plant's accession.",
 } as const;
 
 export interface PlantBarcodeList {
@@ -28,36 +29,48 @@ export interface PlantBarcodeList {
   retry: () => void;
 }
 
+/** One shared empty list, so a list that is still loading doesn't rerun the check. */
+const NO_BARCODES: string[] = [];
+
+const errorText = (error: unknown) =>
+  error instanceof Error ? error.message : 'Unknown error';
+
 /** The plant barcodes of one accession file, with the load's state and a retry. */
 export function usePlantBarcodeList(
   accessionId: string | null
 ): PlantBarcodeList {
-  const [barcodes, setBarcodes] = useState<string[]>([]);
-  const [state, setState] = useState<BarcodeListState>('loading');
+  // The file the list belongs to: until it matches `accessionId`, the list is
+  // still loading, so a previous file's barcodes are never used for this one.
+  const [loaded, setLoaded] = useState<{
+    accessionId: string;
+    barcodes: string[];
+    failed: boolean;
+  } | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    setBarcodes([]);
+    setLoaded(null);
     if (!accessionId) return;
     let current = true;
-    setState('loading');
+    const finish = (barcodes: string[], failed: boolean) => {
+      if (current) setLoaded({ accessionId, barcodes, failed });
+    };
     window.electron.database.accessions
       .getPlantBarcodes(accessionId)
       .then((result) => {
-        if (!current) return;
-        if (result.success && result.data) {
-          setBarcodes(result.data);
-          setState('loaded');
-        } else {
-          setState('failed');
-        }
+        if (result.success && result.data) return finish(result.data, false);
+        console.error(
+          '[PlantBarcode] Failed to load plant barcodes:',
+          result.error ?? 'Unknown error'
+        );
+        finish(NO_BARCODES, true);
       })
       .catch((error: unknown) => {
         console.error(
           '[PlantBarcode] Failed to load plant barcodes:',
-          error instanceof Error ? error.message : 'Unknown error'
+          errorText(error)
         );
-        if (current) setState('failed');
+        finish(NO_BARCODES, true);
       });
     return () => {
       current = false;
@@ -65,7 +78,14 @@ export function usePlantBarcodeList(
   }, [accessionId, attempt]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  return { barcodes, state, retry };
+  if (!accessionId || loaded?.accessionId !== accessionId) {
+    return { barcodes: NO_BARCODES, state: 'loading', retry };
+  }
+  return {
+    barcodes: loaded.barcodes,
+    state: loaded.failed ? 'failed' : 'loaded',
+    retry,
+  };
 }
 
 /** The file's barcode for `typed`: an exact match first, then one differing in case. */
@@ -89,7 +109,14 @@ export interface PlantBarcodeCheckOptions {
   onValidationChange?: (isValid: boolean, error?: string) => void;
 }
 
-/** Checks the barcode and finds its accession; returns the message to show, if any. */
+export interface PlantBarcodeCheck {
+  /** The message to show under the barcode, if any. */
+  error: string | null;
+  /** Set when the accession lookup failed: tries it again. */
+  retryLookup: (() => void) | null;
+}
+
+/** Checks the barcode and finds its accession. */
 export function usePlantBarcodeCheck({
   value,
   experimentId,
@@ -98,8 +125,9 @@ export function usePlantBarcodeCheck({
   onChange,
   onAccessionNameFound,
   onValidationChange,
-}: PlantBarcodeCheckOptions): string | null {
+}: PlantBarcodeCheckOptions): PlantBarcodeCheck {
   const [error, setError] = useState<string | null>(null);
+  const [lookupAttempt, setLookupAttempt] = useState(0);
   // Callbacks are read through a ref: the check reruns when the barcode or the file
   // changes, not when a parent passes a new function.
   const callbacks = useRef({
@@ -121,6 +149,9 @@ export function usePlantBarcodeCheck({
     };
     const typed = value.trim();
 
+    // The accession shown always belongs to the barcode now in the field.
+    onAccessionNameFound?.(null);
+
     const match =
       accessionId && typed && state === 'loaded'
         ? findFileBarcode(barcodes, typed)
@@ -131,8 +162,6 @@ export function usePlantBarcodeCheck({
       return;
     }
 
-    // The accession shown always belongs to the barcode now in the field.
-    onAccessionNameFound?.(null);
     if (!accessionId) return report(BARCODE_MESSAGES.noFile);
     // Empty barcode: nothing to check yet (the form requires one separately).
     if (!typed) return report(null);
@@ -145,25 +174,30 @@ export function usePlantBarcodeCheck({
     // Found: clear the error while the accession is looked up. Start Scan waits
     // for the accession, so the scan can't start in between.
     report(null);
+    const lookupFailed = (reason: string) => {
+      console.error('[PlantBarcode] Failed to look up accession name:', reason);
+      if (current) report(BARCODE_MESSAGES.lookupFailed);
+    };
     window.electron.database.accessions
       .getAccessionNameByBarcode(match, experimentId)
       .then((result) => {
         if (!current) return;
-        const name = result.success ? (result.data ?? null) : null;
+        if (!result.success) {
+          return lookupFailed(result.error ?? 'Unknown error');
+        }
+        const name = result.data?.trim() || null;
         onAccessionNameFound?.(name);
         if (!name) report(BARCODE_MESSAGES.noAccession);
       })
-      .catch((err: unknown) => {
-        console.error(
-          '[PlantBarcode] Failed to look up accession name:',
-          err instanceof Error ? err.message : 'Unknown error'
-        );
-        if (current) report(BARCODE_MESSAGES.noAccession);
-      });
+      .catch((err: unknown) => lookupFailed(errorText(err)));
     return () => {
       current = false;
     };
-  }, [value, experimentId, accessionId, barcodes, state]);
+  }, [value, experimentId, accessionId, barcodes, state, lookupAttempt]);
 
-  return error;
+  const retryLookup = useCallback(() => setLookupAttempt((n) => n + 1), []);
+  return {
+    error,
+    retryLookup: error === BARCODE_MESSAGES.lookupFailed ? retryLookup : null,
+  };
 }
