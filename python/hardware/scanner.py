@@ -58,9 +58,8 @@ class Scanner:
        - Rotate to next position
        - Trigger the frame, and hold still for its exposure
        - Report progress
-    4. Return turntable to home
-    5. Save the frames
-    6. Cleanup resources
+    4. Save the frames (a full turn ends at 0°, so nothing moves after it)
+    5. Cleanup resources
 
     Uses mock hardware when BLOOM_USE_MOCK_HARDWARE=true (default).
     """
@@ -266,8 +265,8 @@ class Scanner:
            - Trigger the frame, and hold still for its exposure
            - Call progress callback
            - In the background, collect the frame and send its picture
-        3. Save the frames, all together
-        4. Return to home position
+        3. Save the frames, all together (a full turn ends at 0°, so nothing moves
+           after it)
 
         Args:
             on_frame: Optional callback function called after each frame is taken.
