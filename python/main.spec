@@ -39,6 +39,7 @@ a = Analysis(
         'hardware.scan_preview',
         'hardware.scanner',
         'hardware.scanner_types',
+        'hardware.turntable_steps',
         # Development/fallback import paths
         'python.hardware',
         'python.hardware.camera',
@@ -50,6 +51,7 @@ a = Analysis(
         'python.hardware.scan_preview',
         'python.hardware.scanner',
         'python.hardware.scanner_types',
+        'python.hardware.turntable_steps',
         # Shared, lock-protected stdout writer (#316) — ipc_handler.py and the
         # hardware.* modules above all import this via the same try/except
         # dual-path pattern, so it needs the same explicit declaration.
