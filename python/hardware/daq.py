@@ -48,7 +48,7 @@ class DAQ:
         self.task: Optional[nidaqmx.Task] = None
         self.is_initialized = False
         # Where the turntable is: the steps sent since home (#543)
-        self._step_count = StepCount(settings.steps_per_revolution)
+        self._step_count = StepCount()
         # Degrees moved since home, unwrapped: steps are worked out from this total,
         # so rounding doesn't add up and a full set of frames is exactly one turn.
         self._moved_degrees = 0.0
@@ -170,7 +170,10 @@ class DAQ:
         return True
 
     def _count_steps(self, num_steps: int, direction: int) -> None:
-        """Record steps sent to the motor; the position is worked out from them."""
+        """Record steps sent to the motor; the position is worked out from them.
+
+        Called by step() after the pulses are written; tests also use it to set a position.
+        """
         self._step_count.add(num_steps, direction)
 
     def home(self) -> bool:
@@ -188,7 +191,9 @@ class DAQ:
         write_line("STATUS:DAQ homing to 0°")
 
         # Send back exactly the steps counted, the shorter way round; none at home
-        steps_home, direction = self._step_count.way_home()
+        steps_home, direction = self._step_count.way_home(
+            self.settings.steps_per_revolution
+        )
         self.step(steps_home, direction)
 
         self._step_count.reset()
@@ -220,7 +225,7 @@ class DAQ:
         Returns:
             The angle of the steps sent since home, from 0 up to 360 degrees
         """
-        return self._step_count.degrees()
+        return self._step_count.degrees(self.settings.steps_per_revolution)
 
     def _generate_step_pulses(self, num_steps: int, direction: int) -> np.ndarray:
         """Generate digital output pattern for step pulses.

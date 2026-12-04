@@ -31,7 +31,7 @@ class MockDAQ:
         self.settings = settings
         self.is_initialized = False
         # Where the turntable is: the steps sent since home, as in the real DAQ (#543)
-        self._step_count = StepCount(settings.steps_per_revolution)
+        self._step_count = StepCount()
         self._moved_degrees = 0.0  # Unwrapped degrees since home, to size the steps
 
     def initialize(self) -> bool:
@@ -141,8 +141,12 @@ class MockDAQ:
 
         write_line("STATUS:Mock DAQ homing to 0°")
 
-        # Simulate homing time
-        time.sleep(0.2)
+        # Step back exactly the steps counted, the shorter way round, as the real DAQ does
+        steps_home, direction = self._step_count.way_home(
+            self.settings.steps_per_revolution
+        )
+        if steps_home:
+            self.step(steps_home, direction)
 
         self._step_count.reset()
         self._moved_degrees = 0.0
@@ -167,4 +171,4 @@ class MockDAQ:
         Returns:
             The angle of the steps sent since home, from 0 up to 360 degrees
         """
-        return self._step_count.degrees()
+        return self._step_count.degrees(self.settings.steps_per_revolution)
