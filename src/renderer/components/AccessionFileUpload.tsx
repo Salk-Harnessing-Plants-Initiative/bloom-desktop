@@ -15,6 +15,7 @@ import {
   excelFileProblem,
   readSheet,
   readWorkbook,
+  withCellEdited,
 } from '../utils/accession-workbook';
 import type { SheetRow } from '../../types/accession-upload';
 import {
@@ -187,16 +188,8 @@ export function AccessionFileUpload({
 
   /** An edit in the preview; it changes only what is uploaded. */
   const handleEditCell = useCallback(
-    (row: number, colIndex: number, value: string) => {
-      setData((prev) =>
-        prev.map((r) => {
-          if (r.row !== row) return r;
-          const cells = [...r.cells];
-          cells[colIndex] = value;
-          return { row, cells };
-        })
-      );
-    },
+    (row: number, colIndex: number, value: string) =>
+      setData((prev) => withCellEdited(prev, row, colIndex, value)),
     []
   );
 
@@ -218,7 +211,7 @@ export function AccessionFileUpload({
       />
 
       {/* File Info and Controls */}
-      {hasFile && !loading && columns.length > 0 && (
+      {hasFile && !loading && sheetNames.length > 0 && (
         <div className="space-y-4 p-4 border border-gray-200 rounded-lg bg-white">
           {/* File name: the name it's saved under, editable */}
           <label className="flex flex-wrap items-center gap-2 text-xs font-medium text-gray-700">
@@ -250,18 +243,24 @@ export function AccessionFileUpload({
             </p>
           )}
 
-          <AccessionUploadPreview
-            // A new file, sheet or column starts again on page 1.
-            key={`${fileName}|${selectedSheet}|${plantIdIndex}|${accessionIndex}`}
-            columns={columns}
-            data={data}
-            plantIdIndex={sameColumn ? -1 : plantIdIndex}
-            accessionIndex={sameColumn ? -1 : accessionIndex}
-            problems={problems}
-            onEditCell={handleEditCell}
-            onDeleteRows={handleDeleteRows}
-            disabled={locked}
-          />
+          {columns.length === 0 ? (
+            <p className="text-sm text-red-600" role="alert">
+              No column headers found in this sheet
+            </p>
+          ) : (
+            <AccessionUploadPreview
+              // A new file, sheet or column starts again on page 1.
+              key={`${fileName}|${selectedSheet}|${plantIdIndex}|${accessionIndex}`}
+              columns={columns}
+              data={data}
+              plantIdIndex={sameColumn ? -1 : plantIdIndex}
+              accessionIndex={sameColumn ? -1 : accessionIndex}
+              problems={problems}
+              onEditCell={handleEditCell}
+              onDeleteRows={handleDeleteRows}
+              disabled={locked}
+            />
+          )}
 
           {/* Upload Button */}
           <div className="flex items-center gap-4">

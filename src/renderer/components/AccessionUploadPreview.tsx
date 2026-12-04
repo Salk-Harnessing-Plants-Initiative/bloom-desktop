@@ -2,7 +2,7 @@
  * The upload preview: the sheet in pages of 100 rows with the pager above, the chosen
  * Plant ID and Accession columns highlighted and editable in place, cells with a
  * problem outlined in red with the reason, and the problems listed above with links to
- * their rows. Rows can be deleted. Edits and deletes change only what is uploaded, not
+ * their rows, under a note naming barcodes stored as numbers in Excel. Rows can be deleted. Edits and deletes change only what is uploaded, not
  * the Excel file. Every row is checked, whatever page is shown.
  */
 
@@ -12,6 +12,7 @@ import {
   type AccessionFileProblem,
   type AccessionFileProblemKind,
 } from '../../utils/accession-file-rules';
+import { AccessionNumberBarcodeNote } from './AccessionNumberBarcodeNote';
 import { AccessionPreviewPager } from './AccessionPreviewPager';
 import { AccessionPreviewRow, columnClass } from './AccessionPreviewRow';
 import { AccessionUploadProblems } from './AccessionUploadProblems';
@@ -173,6 +174,7 @@ export function AccessionUploadPreview({
 
   return (
     <div className="space-y-3">
+      <AccessionNumberBarcodeNote data={data} plantIdIndex={plantIdIndex} />
       <AccessionUploadProblems
         problems={problems}
         onJump={jump}
