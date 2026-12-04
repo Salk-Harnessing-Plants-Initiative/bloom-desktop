@@ -129,6 +129,16 @@ def test_a_backward_step_is_counted_backward(any_daq):
     )
 
 
+def test_a_backward_rotate_is_counted_backward(any_daq):
+    daq = any_daq()
+
+    daq.rotate(-5.0)
+
+    assert daq.get_position() == pytest.approx(
+        (STEPS_PER_TURNTABLE_REV - 397) * STEP_DEGREES, abs=1e-9
+    )
+
+
 def test_home_after_a_backward_step_goes_forward_by_the_same_steps():
     daq = make_daq()
     daq.step(1000, -1)
@@ -156,6 +166,17 @@ def test_the_position_follows_new_settings_on_a_reused_daq(any_daq):
     daq.rotate(5.0)
 
     assert daq.get_position() == pytest.approx(397 * STEP_DEGREES, abs=1e-9)
+
+
+def test_home_uses_new_settings_on_a_reused_daq():
+    daq = make_daq(steps_per_revolution=6400)
+    daq.settings = DAQSettings()
+    daq.step(4000, 1)  # past half a turn at 6,400 steps, under half at 28,571
+
+    daq.home()
+
+    assert daq.pulses == [4000, -4000]
+    assert daq.get_position() == 0.0
 
 
 @pytest.mark.parametrize(
