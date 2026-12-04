@@ -153,11 +153,11 @@ console.log(`Captured ${result.frames_captured}/${num_frames} frames`);
 
 ### Position doesn't return to zero after scan
 
-**Solution**: The scanner automatically calls `home()` after scanning. If position is not zero, check for errors:
+**Solution**: A complete scan is one full turn, which ends exactly at 0°; nothing moves after it. If the position is not zero, the scan stopped part-way. Check the scan's error:
 
 ```javascript
 const status = await window.electron.scanner.getStatus();
-if (Math.abs(status.position) > 1) {
+if (status.position !== 0) {
   console.error(`Scanner not at home: ${status.position}°`);
 }
 ```

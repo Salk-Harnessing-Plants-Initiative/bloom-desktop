@@ -299,8 +299,8 @@ class TestScannerScan:
         assert "didn't return to its start position" in result.error
         scanner.cleanup()
 
-    def test_perform_scan_returns_to_home(self, small_scan_settings):
-        """Test that scan returns turntable to home position."""
+    def test_a_complete_scan_ends_at_0(self, small_scan_settings):
+        """A complete scan is one full turn, so it ends exactly where it started."""
         settings = ScannerSettings(**small_scan_settings)
         scanner = Scanner(settings)
         scanner.initialize()
@@ -311,9 +311,8 @@ class TestScannerScan:
 
         final_position = scanner.daq.get_position()
 
-        # Should return to home (0°)
-        assert abs(final_position - initial_position) < 1.0
-        assert abs(final_position) < 1.0
+        assert initial_position == 0.0
+        assert final_position == 0.0
 
         scanner.cleanup()
 

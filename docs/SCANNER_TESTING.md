@@ -23,9 +23,8 @@ The Scanner coordinates **Camera** and **DAQ** hardware to perform automated cyl
    - Rotate turntable by calculated degrees (e.g., 5° per frame)
    - Trigger the camera, and hold still for the exposure
    - Report progress, and send a small picture of the frame
-4. **Return Home**: Move turntable back to 0°
-5. **Save**: Save all the frames together
-6. **Cleanup**: Release camera and DAQ resources
+4. **Save**: Save all the frames together. A full turn ends at 0°, so nothing moves after it.
+5. **Cleanup**: Release camera and DAQ resources
 
 The Scanner provides a **clean separation of concerns**:
 
@@ -143,9 +142,9 @@ Once the Electron app is running, you can test the Scanner from the renderer pro
     `✅ Scan complete: ${scanResult.frames_captured} frames captured`
   );
 
-  // 5. Check status after scan (should be back at home)
+  // 5. Check status after scan (a full turn ends at 0°)
   const status3 = await window.electron.scanner.getStatus();
-  console.log(`Position after scan: ${status3.position}° (should be ~0)`);
+  console.log(`Position after scan: ${status3.position}° (should be 0)`);
 
   // 6. Cleanup
   await window.electron.scanner.cleanup();
@@ -248,9 +247,9 @@ STATUS:Starting scan: 72 frames, 5.00° per frame
 STATUS:Turntable homed to 0°
 STATUS:Capturing frame 1/72 at 5.00°
 STATUS:Capturing frame 2/72 at 10.00°
+STATUS:Capturing frame 3/72 at 14.99°
 ...
-STATUS:Capturing frame 72/72 at 360.00°
-STATUS:Turntable returned to home position
+STATUS:Capturing frame 72/72 at 0.00°
 STATUS:Scan completed successfully: 72/72 frames
 ```
 
@@ -303,8 +302,7 @@ The scan workflow:
 2. Loops through frames:
    - Rotates to position (degrees = frame × 360/num_frames)
    - Triggers the camera, and holds still for the exposure
-3. Returns to home position (0°)
-4. Saves all the frames together
+3. Saves all the frames together (the full turn ends at 0°, so nothing moves after it)
 
 ### Get Status
 
@@ -360,7 +358,7 @@ For a 72-frame scan (default):
 - **Frame 2**: 10°
 - ...
 - **Frame 71**: 355°
-- **After scan**: Returns to 0° (home)
+- **After scan**: 0° (a full turn ends where it started)
 
 ### Timing
 
@@ -377,12 +375,12 @@ With real hardware:
 
 ### Position Tracking
 
-The scanner maintains accurate position throughout:
+The position is the angle of the motor steps sent since home, so it is exact:
 
 - **Initial**: 0° (home position)
-- **During scan**: Accumulates rotation (wraps at 360°)
-- **After scan**: Returns to 0° (home position)
-- **Precision**: Based on DAQ step count (default: 28571 steps/360°)
+- **During scan**: The angle of the steps sent so far (a 5° frame is 396 or 397 steps, so frame 3 reads 14.99°)
+- **After scan**: Exactly 0°: a full turn is a whole number of turns of steps, for any frame count
+- **Precision**: One step (default: 28571 steps/360°, 0.0126° per step)
 
 ## Troubleshooting
 
@@ -396,7 +394,7 @@ See the [Troubleshooting Guide](TROUBLESHOOTING.md#scanner) for scanner-specific
 // One command for complete scan
 await window.electron.scanner.initialize(settings);
 const result = await window.electron.scanner.scan();
-// Automatic: rotation + capture + home for all 72 frames
+// Automatic: home, then rotation + capture for all 72 frames
 ```
 
 ### Using Manual Control

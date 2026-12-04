@@ -8,8 +8,10 @@ import time
 
 try:
     from .daq_types import DAQSettings
+    from .turntable_steps import StepCount
 except ImportError:
     from daq_types import DAQSettings  # type: ignore[import-not-found,no-redef]
+    from turntable_steps import StepCount  # type: ignore[import-not-found,no-redef]
 
 try:
     from protocol_io import write_line  # type: ignore[import-not-found]
@@ -28,8 +30,9 @@ class MockDAQ:
         """
         self.settings = settings
         self.is_initialized = False
-        self.current_position = 0.0  # Current angle in degrees (0-360)
-        self.total_steps = 0  # Total steps taken
+        # Where the turntable is: the steps sent since home, as in the real DAQ (#543)
+        self._step_count = StepCount(settings.steps_per_revolution)
+        self._moved_degrees = 0.0  # Unwrapped degrees since home, to size the steps
 
     def initialize(self) -> bool:
         """Initialize the mock DAQ connection.
@@ -46,8 +49,8 @@ class MockDAQ:
         time.sleep(0.1)
 
         self.is_initialized = True
-        self.current_position = 0.0
-        self.total_steps = 0
+        self._step_count.reset()
+        self._moved_degrees = 0.0
 
         write_line("STATUS:Mock DAQ initialized successfully")
         return True
@@ -67,8 +70,12 @@ class MockDAQ:
         if not self.is_initialized:
             raise RuntimeError("DAQ not initialized. Call initialize() first.")
 
-        # Calculate rotation parameters
-        steps_needed = int(abs(degrees) * self.settings.steps_per_revolution / 360.0)
+        # Size the steps from the total angle moved, as the real DAQ does
+        steps_per_rev = self.settings.steps_per_revolution
+        steps_before = round(self._moved_degrees * steps_per_rev / 360.0)
+        self._moved_degrees += degrees
+        steps_after = round(self._moved_degrees * steps_per_rev / 360.0)
+        steps_needed = abs(steps_after - steps_before)
         direction = 1 if degrees >= 0 else -1
 
         write_line(f"STATUS:Mock DAQ rotating {degrees:.2f}° ({steps_needed} steps)")
@@ -77,12 +84,10 @@ class MockDAQ:
         rotation_time = abs(degrees) / 360.0 * self.settings.seconds_per_rot
         time.sleep(min(rotation_time, 0.5))  # Cap simulation time at 0.5s for testing
 
-        # Update position
-        self.current_position = (self.current_position + degrees) % 360.0
-        self.total_steps += steps_needed * direction
+        self._step_count.add(steps_needed, direction)
 
         write_line(
-            f"STATUS:Mock DAQ rotation complete. Position: {self.current_position:.2f}°"
+            f"STATUS:Mock DAQ rotation complete. Position: {self.get_position():.2f}°"
         )
         return True
 
@@ -109,21 +114,16 @@ class MockDAQ:
         if num_steps < 0:
             raise ValueError(f"num_steps must be non-negative, got {num_steps}")
 
-        # Calculate degrees
-        degrees = (num_steps / self.settings.steps_per_revolution) * 360.0 * direction
-
         write_line(f"STATUS:Mock DAQ stepping {num_steps} steps")
 
         # Simulate step time
         step_time = num_steps / self.settings.steps_per_revolution * 0.1
         time.sleep(min(step_time, 0.5))  # Cap at 0.5s
 
-        # Update position
-        self.current_position = (self.current_position + degrees) % 360.0
-        self.total_steps += num_steps * direction
+        self._step_count.add(num_steps, direction)
 
         write_line(
-            f"STATUS:Mock DAQ step complete. Position: {self.current_position:.2f}°"
+            f"STATUS:Mock DAQ step complete. Position: {self.get_position():.2f}°"
         )
         return True
 
@@ -144,7 +144,8 @@ class MockDAQ:
         # Simulate homing time
         time.sleep(0.2)
 
-        self.current_position = 0.0
+        self._step_count.reset()
+        self._moved_degrees = 0.0
 
         write_line("STATUS:Mock DAQ homing complete")
         return True
@@ -164,6 +165,6 @@ class MockDAQ:
         """Get current turntable position in degrees.
 
         Returns:
-            Current position (0-360 degrees)
+            The angle of the steps sent since home, from 0 up to 360 degrees
         """
-        return self.current_position
+        return self._step_count.degrees()

@@ -84,12 +84,12 @@ def test_a_slow_move_has_as_long_as_it_needs(clock):
 
 def test_homing_a_half_turn_at_a_slow_setting_finishes(clock):
     daq = make_daq(clock, move_takes_s=18, seconds_per_rot=36)
-    daq.current_position = 180.0
+    daq._count_steps(daq.settings.steps_per_revolution // 2, 1)  # half a turn out
     daq._moved_degrees = 180.0
 
     daq.home()
 
-    assert daq.current_position == 0.0
+    assert daq.get_position() == 0.0
 
 
 def test_gives_up_soon_after_the_move_should_have_ended_and_says_why(clock):
