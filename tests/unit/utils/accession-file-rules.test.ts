@@ -190,7 +190,7 @@ describe('rowProblems', () => {
       row(2, '#N/A', 'Col-0'),
       row(3, 'P-3', '#REF!'),
       row(4, 'P-4', ' #DIV/0! '),
-      row(5, 'P-5', 'Col-0'),
+      row(5, 'P-5', '#WTF?'),
     ]);
     expect(problems.map((p) => [p.kind, p.message])).toEqual([
       [
@@ -199,7 +199,7 @@ describe('rowProblems', () => {
       ],
       [
         'accession-excel-error',
-        'Rows 3 and 4: accession is an Excel error, such as #N/A. Fix it in Excel, or edit the cell here.',
+        'Rows 3, 4 and 5: accession is an Excel error, such as #N/A. Fix it in Excel, or edit the cell here.',
       ],
     ]);
   });

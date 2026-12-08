@@ -145,6 +145,7 @@ const EXCEL_ERRORS = new Set([
   '#CONNECT!',
   '#BUSY!',
   '#UNKNOWN!',
+  '#WTF?',
 ]);
 const isExcelError = (value: string) => EXCEL_ERRORS.has(value.trim());
 const EXCEL_ERROR_FIX = 'Fix it in Excel, or edit the cell here.';

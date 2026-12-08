@@ -104,6 +104,7 @@ describe('readSheet', () => {
       ['#,##0', 12345, '12,345', '12345'],
       ['@', 123456789012, '1.23457E+11', '123456789012'],
       ['m/d/yy', 45293, '1/2/24', '45293'],
+      ['0', 124.6, '125', '124.6'],
     ])('format %s', (z, v, w, read) => {
       const wb = workbookOf([['Barcode'], ['x']]);
       wb.Sheets.Plants.A2 = { t: 'n', v, z, w };
@@ -219,6 +220,29 @@ describe('readSheet', () => {
         numberColumns: [0],
       });
     });
+  });
+
+  it('keeps a header with one heading as the header, not the first plant row', () => {
+    const wb = workbookOf([
+      ['Barcode', ''],
+      ['P-2', 'Col-0'],
+      ['P-3', 'Ler'],
+    ]);
+    expect(readSheet(wb, 'Plants')).toEqual({
+      columns: ['Barcode'],
+      data: [
+        { row: 2, cells: ['P-2', 'Col-0'] },
+        { row: 3, cells: ['P-3', 'Ler'] },
+      ],
+    });
+  });
+
+  it('keeps a header whose first heading is empty as the header', () => {
+    const wb = workbookOf([
+      ['', 'Accession'],
+      ['P-2', 'Col-0'],
+    ]);
+    expect(readSheet(wb, 'Plants').columns).toEqual(['Accession']);
   });
 
   it("takes a one-column sheet's only row with a value as its header", () => {

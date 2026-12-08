@@ -19,9 +19,6 @@ const EXCEL_EXTENSIONS = ['.xlsx', '.xls'];
 /** Text that is only digits, as a zero-padded barcode shows (`00124`). */
 const DIGITS = /^\d+$/;
 
-/** A header row has at least this many values, so a title above the table is skipped. */
-const MIN_HEADER_VALUES = 2;
-
 /** Why a chosen file can't be read, or null if it can. */
 export function excelFileProblem(file: File): string | null {
   const name = file.name.toLowerCase();
@@ -90,9 +87,9 @@ function trimmed(cells: string[], from: number): string[] {
 }
 
 /**
- * A sheet's header and every data row under it. The header is the first row with at
- * least two values (or, on a one-column sheet, the first with any), so empty rows and a
- * title above the table are skipped; columns left of the header are left out. Rows are
+ * A sheet's header and every data row under it. The header is the first row with any
+ * value, skipping empty rows and a title above the table (a single value with an empty
+ * row under it); columns left of the header are left out. Rows are
  * numbered as Excel numbers them. Numbers read without a leading 0 are marked, as a
  * barcode there may have lost its zeros.
  */
@@ -120,12 +117,20 @@ export function readSheet(
     rows.push({ cells, numbers });
   }
 
-  const valueCount = (cells: string[]) => cells.filter((v) => v !== '').length;
-  let headerAt = rows.findIndex(
-    (row) => valueCount(row.cells) >= MIN_HEADER_VALUES
-  );
-  if (headerAt === -1)
-    headerAt = rows.findIndex((row) => valueCount(row.cells) > 0);
+  const filled = (i: number) =>
+    i < rows.length && rows[i].cells.some((v) => v !== '');
+  const valueCount = (i: number) =>
+    rows[i].cells.filter((v) => v !== '').length;
+  // A title is a single value with an empty row under it; the header is below it.
+  let headerAt = rows.findIndex((_, i) => filled(i));
+  while (
+    headerAt !== -1 &&
+    valueCount(headerAt) === 1 &&
+    !filled(headerAt + 1)
+  ) {
+    const title = headerAt;
+    headerAt = rows.findIndex((_, i) => i > title && filled(i));
+  }
   if (headerAt === -1) return { columns: [], data: [] };
   const [header, ...below] = rows.slice(headerAt);
   const left = header.cells.findIndex((v) => v !== '');
