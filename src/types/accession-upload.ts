@@ -4,8 +4,8 @@ export interface SheetRow {
   row: number;
   cells: string[];
   /**
-   * Columns whose cell is a plain number in Excel (General format), so a barcode there
-   * may have lost its leading zeros. Left out when there are none.
+   * Columns whose cell is a number in Excel read without a leading 0, so a barcode
+   * there may have lost its leading zeros. Left out when there are none.
    */
   numberColumns?: number[];
 }

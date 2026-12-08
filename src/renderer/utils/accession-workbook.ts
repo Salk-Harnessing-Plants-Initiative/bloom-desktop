@@ -16,8 +16,11 @@ const EXCEL_TYPES = [
 ];
 const EXCEL_EXTENSIONS = ['.xlsx', '.xls'];
 
-/** Excel's default number format, which shows a number with no leading zeros. */
-const GENERAL_FORMAT = 'General';
+/** Text that is only digits, as a zero-padded barcode shows (`00124`). */
+const DIGITS = /^\d+$/;
+
+/** A header row has at least this many values, so a title above the table is skipped. */
+const MIN_HEADER_VALUES = 2;
 
 /** Why a chosen file can't be read, or null if it can. */
 export function excelFileProblem(file: File): string | null {
@@ -57,22 +60,27 @@ export function readWorkbook(
   });
 }
 
-/** A number cell in Excel's default format: any leading zeros were lost on entry. */
-function isPlainNumber(cell: XLSX.CellObject): boolean {
-  return cell.t === 'n' && (cell.z === undefined || cell.z === GENERAL_FORMAT);
-}
-
 /**
- * A cell as Excel shows it. A number with a format such as `00000` gives its shown text
- * (`00124`); a plain number gives all its digits, not Excel's `1.23457E+11`.
+ * A cell as Excel shows it, where that is safe. A number shown with leading zeros
+ * (`00124`, format `00000`) gives that text; any other number gives all its digits as
+ * before, not `124.00`, `12,345` or `1.23457E+11`. An error gives its text (`#N/A`),
+ * for the checks to refuse.
  */
 function cellText(cell: XLSX.CellObject | undefined): string {
   if (!cell || cell.v === undefined || cell.v === null) return '';
-  if (cell.t === 'n' && !isPlainNumber(cell)) {
-    return cell.w ?? XLSX.SSF.format(cell.z as XLSX.NumberFormat, cell.v);
+  if (cell.t === 'e') return cell.w ?? '';
+  if (cell.t === 'n') {
+    const shown = cell.w;
+    return shown !== undefined && DIGITS.test(shown) && Number(shown) === cell.v
+      ? shown
+      : String(cell.v);
   }
   return String(cell.v);
 }
+
+/** A number read without a leading 0: if it was a barcode starting with 0, that 0 is lost. */
+const lostLeadingZero = (cell: XLSX.CellObject | undefined, text: string) =>
+  cell?.t === 'n' && !text.startsWith('0');
 
 /** A row's cells from column `from` on, without the empty ones at the end. */
 function trimmed(cells: string[], from: number): string[] {
@@ -82,10 +90,11 @@ function trimmed(cells: string[], from: number): string[] {
 }
 
 /**
- * A sheet's header and every data row under it. The header is the first row with any
- * value, and empty columns left of the table are skipped, so a table needn't start at
- * A1; rows are numbered as Excel numbers them. Cells that are plain numbers in Excel
- * are marked, as their barcodes may have lost leading zeros.
+ * A sheet's header and every data row under it. The header is the first row with at
+ * least two values (or, on a one-column sheet, the first with any), so empty rows and a
+ * title above the table are skipped; columns left of the header are left out. Rows are
+ * numbered as Excel numbers them. Numbers read without a leading 0 are marked, as a
+ * barcode there may have lost its zeros.
  */
 export function readSheet(
   workbook: XLSX.WorkBook,
@@ -104,26 +113,31 @@ export function readSheet(
       const cell = sheet[XLSX.utils.encode_cell({ r, c })] as
         | XLSX.CellObject
         | undefined;
-      cells.push(cellText(cell));
-      if (cell && isPlainNumber(cell)) numbers.push(c - range.s.c);
+      const text = cellText(cell);
+      cells.push(text);
+      if (lostLeadingZero(cell, text)) numbers.push(c - range.s.c);
     }
     rows.push({ cells, numbers });
   }
 
-  const headerAt = rows.findIndex((row) => row.cells.some((v) => v !== ''));
+  const valueCount = (cells: string[]) => cells.filter((v) => v !== '').length;
+  let headerAt = rows.findIndex(
+    (row) => valueCount(row.cells) >= MIN_HEADER_VALUES
+  );
+  if (headerAt === -1)
+    headerAt = rows.findIndex((row) => valueCount(row.cells) > 0);
   if (headerAt === -1) return { columns: [], data: [] };
-  const table = rows.slice(headerAt);
-  const left = table.reduce((min, row) => {
-    const first = row.cells.findIndex((v) => v !== '');
-    return first === -1 ? min : Math.min(min, first);
-  }, Infinity);
+  const [header, ...below] = rows.slice(headerAt);
+  const left = header.cells.findIndex((v) => v !== '');
   // Excel numbers rows from 1; the range starts at a 0-based row.
   const headerRow = range.s.r + headerAt + 1;
 
   return {
-    columns: trimmed(table[0].cells, left),
-    data: table.slice(1).map(({ cells, numbers }, i) => {
-      const numberColumns = numbers.map((c) => c - left);
+    columns: trimmed(header.cells, left),
+    data: below.map(({ cells, numbers }, i) => {
+      const numberColumns = numbers
+        .filter((c) => c >= left)
+        .map((c) => c - left);
       return {
         row: headerRow + 1 + i,
         cells: trimmed(cells, left),
@@ -133,15 +147,18 @@ export function readSheet(
   };
 }
 
-/** The rows with one cell edited; the edited cell is text now, not a number. */
+/** The rows with one cell edited; an edited cell is text now, not a number. */
 export function withCellEdited(
   data: SheetRow[],
   row: number,
   col: number,
   value: string
 ): SheetRow[] {
-  return data.map((r) => {
-    if (r.row !== row) return r;
+  const index = data.findIndex((r) => r.row === row);
+  // Clicking a cell and away commits it unchanged; that changes nothing.
+  if (index === -1 || data[index].cells[col] === value) return data;
+  return data.map((r, i) => {
+    if (i !== index) return r;
     const cells = [...r.cells];
     cells[col] = value;
     const numberColumns = r.numberColumns?.filter((c) => c !== col);

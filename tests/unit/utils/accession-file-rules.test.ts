@@ -185,6 +185,31 @@ describe('rowProblems', () => {
     expect(kinds([row(2, 'STL-001', '  ')])).toEqual(['missing-accession']);
   });
 
+  it('refuses Excel errors (#N/A, #REF! …) in barcodes and accessions, once each', () => {
+    const problems = rowProblems([
+      row(2, '#N/A', 'Col-0'),
+      row(3, 'P-3', '#REF!'),
+      row(4, 'P-4', ' #DIV/0! '),
+      row(5, 'P-5', 'Col-0'),
+    ]);
+    expect(problems.map((p) => [p.kind, p.message])).toEqual([
+      [
+        'barcode-excel-error',
+        'Row 2: barcode is an Excel error, such as #N/A. Fix it in Excel, or edit the cell here.',
+      ],
+      [
+        'accession-excel-error',
+        'Rows 3 and 4: accession is an Excel error, such as #N/A. Fix it in Excel, or edit the cell here.',
+      ],
+    ]);
+  });
+
+  it('takes only exact Excel errors, not names that contain #', () => {
+    expect(kinds([row(2, 'P-2', 'Col#1'), row(3, 'P-3', '#N/A x')])).toEqual(
+      []
+    );
+  });
+
   it('refuses a file with no rows', () => {
     expect(kinds([])).toEqual(['no-rows']);
   });

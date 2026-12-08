@@ -24,9 +24,11 @@ beforeEach(() => {
   };
 });
 
-function fileOf(ws: XLSX.WorkSheet): File {
+function fileOf(...sheets: XLSX.WorkSheet[]): File {
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+  sheets.forEach((ws, i) =>
+    XLSX.utils.book_append_sheet(wb, ws, `Sheet${i + 1}`)
+  );
   return new File(
     [XLSX.write(wb, { type: 'array', bookType: 'xlsx' })],
     'a.xlsx',
@@ -51,7 +53,7 @@ describe('AccessionFileUpload, barcodes stored as numbers (#523)', () => {
     await openUpload('a.xlsx', [], [], vi.fn(), fileOf(ws));
 
     expect(note()).toHaveTextContent(
-      'Rows 3 and 5: barcode is a number in Excel. If it should start with 0, format the column as Text and upload again.'
+      'Rows 3 and 5: barcode is a number in Excel, so a leading 0 would be lost. If it should start with 0, format the column as Text, type those barcodes again, and upload the file again.'
     );
     expect(screen.getByTestId('cell-4-barcode')).toHaveTextContent('00125');
     expect(uploadButton()).toBeEnabled();
@@ -73,7 +75,7 @@ describe('AccessionFileUpload, barcodes stored as numbers (#523)', () => {
       [124, 'Col-0'],
     ]);
     const { user } = await openUpload('a.xlsx', [], [], vi.fn(), fileOf(ws));
-    expect(note()).toHaveTextContent('Row 2: barcode is a number in Excel.');
+    expect(note()).toHaveTextContent('Row 2: barcode is a number in Excel,');
 
     await user.click(screen.getByTestId('cell-2-barcode'));
     const input = within(screen.getByTestId('cell-2-barcode')).getByRole(
@@ -111,5 +113,52 @@ describe('AccessionFileUpload, where the table is (#524)', () => {
     expect(
       await screen.findByText('No column headers found in this sheet')
     ).toBeInTheDocument();
+  });
+
+  it('lets users switch from a sheet with no headers to one with a table', async () => {
+    const empty = XLSX.utils.aoa_to_sheet([[]]);
+    empty['!ref'] = 'A1:C3';
+    const table = XLSX.utils.aoa_to_sheet([
+      ['Barcode', 'Line'],
+      ['P-2', 'Col-0'],
+    ]);
+    const user = userEvent.setup();
+    render(<AccessionFileUpload onUploadComplete={vi.fn()} />);
+    await user.upload(screen.getByTestId('file-input'), fileOf(empty, table));
+    await screen.findByText('No column headers found in this sheet');
+
+    await user.selectOptions(screen.getByTestId('sheet-selector'), 'Sheet2');
+
+    expect(
+      screen.queryByText('No column headers found in this sheet')
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('preview-table')).toHaveTextContent('P-2');
+  });
+});
+
+describe('AccessionFileUpload, Excel errors in the sheet', () => {
+  it('shows #N/A as Excel does, marks it, and holds Upload until it is fixed', async () => {
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['Barcode', 'Line'],
+      ['P-2', 'x'],
+    ]);
+    ws.B2 = { t: 'e', v: 42, w: '#N/A' };
+    const { user } = await openUpload('a.xlsx', [], [], vi.fn(), fileOf(ws));
+
+    const cell = screen.getByTestId('cell-2-accession');
+    expect(cell).toHaveTextContent('#N/A');
+    expect(cell).toHaveAttribute('title', 'Excel error');
+    expect(problemList()).toHaveTextContent(
+      'Row 2: accession is an Excel error, such as #N/A.'
+    );
+    expect(uploadButton()).toBeDisabled();
+
+    await user.click(cell);
+    const input = within(cell).getByRole('textbox');
+    await user.clear(input);
+    await user.type(input, 'Col-0{Enter}');
+
+    expect(problemList()).not.toBeInTheDocument();
+    expect(uploadButton()).toBeEnabled();
   });
 });
