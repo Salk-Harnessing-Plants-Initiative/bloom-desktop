@@ -9,13 +9,18 @@
  * - no plant barcode appears twice, ignoring case, as Capture Scan compares them;
  * - no row is blank, or has only a barcode or only an accession name, so nothing is
  *   skipped without the user knowing. Blank rows are listed apart, as they can be
- *   deleted together; a half-filled row is a real plant to fix.
+ *   deleted together; a half-filled row is a real plant to fix;
+ * - no barcode or accession is an Excel error such as #N/A (a failed formula), which
+ *   would otherwise be saved as the plant's barcode or accession.
  */
 
-/** Spreadsheet rows start under the header, which is row 1. */
+/**
+ * The first data row when the header is row 1. The page sends each row's own number;
+ * the main process uses this only for a row sent without one.
+ */
 export const FIRST_DATA_ROW = 2;
 
-/** A row as the spreadsheet numbers it (the header is row 1). */
+/** A row, numbered as the spreadsheet numbers it. */
 export interface AccessionUploadRow {
   row: number;
   plant_barcode: string;
@@ -30,6 +35,8 @@ export type AccessionFileProblemKind =
   | 'blank-rows'
   | 'missing-accession'
   | 'missing-barcode'
+  | 'barcode-excel-error'
+  | 'accession-excel-error'
   | 'no-rows';
 
 export interface AccessionFileProblem {
@@ -121,9 +128,31 @@ export function fileNameProblem(
 
 const isBlank = (value: string) => value.trim() === '';
 
+/** What Excel shows in a cell whose formula failed. */
+const EXCEL_ERRORS = new Set([
+  '#NULL!',
+  '#DIV/0!',
+  '#VALUE!',
+  '#REF!',
+  '#NAME?',
+  '#NUM!',
+  '#N/A',
+  '#GETTING_DATA',
+  '#SPILL!',
+  '#CALC!',
+  '#FIELD!',
+  '#BLOCKED!',
+  '#CONNECT!',
+  '#BUSY!',
+  '#UNKNOWN!',
+  '#WTF?',
+]);
+const isExcelError = (value: string) => EXCEL_ERRORS.has(value.trim());
+const EXCEL_ERROR_FIX = 'Fix it in Excel, or edit the cell here.';
+
 /**
  * Row problems, in a fixed order: blank rows, missing accessions, missing barcodes,
- * bad characters, duplicates.
+ * Excel errors, bad characters, duplicates.
  */
 export function rowProblems(
   rows: readonly AccessionUploadRow[]
@@ -158,10 +187,36 @@ export function rowProblems(
     );
   }
 
+  const barcodeErrors = rowsWhere((r) => isExcelError(r.plant_barcode));
+  if (barcodeErrors.length > 0) {
+    problems.push(
+      rowProblem(
+        'barcode-excel-error',
+        barcodeErrors,
+        `: barcode is an Excel error, such as #N/A. ${EXCEL_ERROR_FIX}`
+      )
+    );
+  }
+  const accessionErrors = rowsWhere((r) => isExcelError(r.accession_name));
+  if (accessionErrors.length > 0) {
+    problems.push(
+      rowProblem(
+        'accession-excel-error',
+        accessionErrors,
+        `: accession is an Excel error, such as #N/A. ${EXCEL_ERROR_FIX}`
+      )
+    );
+  }
+
+  // An Excel error is reported above, not again as bad characters.
   const badBarcodes = rows
     .filter((r) => {
       const barcode = r.plant_barcode.trim();
-      return barcode !== '' && !BARCODE_PATTERN.test(barcode);
+      return (
+        barcode !== '' &&
+        !BARCODE_PATTERN.test(barcode) &&
+        !isExcelError(barcode)
+      );
     })
     .map((r) => r.row);
   if (badBarcodes.length > 0) {
