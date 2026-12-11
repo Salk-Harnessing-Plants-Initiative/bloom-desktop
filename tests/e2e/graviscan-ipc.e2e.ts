@@ -23,6 +23,7 @@ import * as os from 'os';
 import { PrismaClient } from '@prisma/client';
 import { closeElectronApp } from './helpers/electron-cleanup';
 import { waitForAppReady } from './helpers/app-ready';
+import { getMainWindow } from './helpers/main-window';
 import type { ElectronAPI } from '../../src/types/electron';
 import { resetTestDatabase } from './helpers/test-database';
 
@@ -106,8 +107,7 @@ async function launchElectronApp() {
     } as Record<string, string>,
   });
 
-  const windows = await electronApp.windows();
-  window = windows.find((w) => w.url().includes('localhost')) || windows[0];
+  window = await getMainWindow(electronApp);
   await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
   await waitForAppReady(window);
 }

@@ -29,6 +29,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import { closeElectronApp } from './helpers/electron-cleanup';
 import { waitForAppReady } from './helpers/app-ready';
+import { getMainWindow } from './helpers/main-window';
 import { resetTestDatabase } from './helpers/test-database';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -95,19 +96,7 @@ async function launchElectronApp() {
     } as Record<string, string>,
   });
 
-  const windows = await electronApp.windows();
-  window = windows.find((w) => w.url().includes('localhost')) || windows[0];
-
-  // TEMPORARY DIAGNOSTIC: see tests/e2e/accession-excel-upload.e2e.ts for
-  // context (E2E CI hang investigation, PR #290). Added here to get real
-  // error visibility into the still-failing wave-linking Unlink timeout —
-  // remove once resolved.
-  window.on('pageerror', (err) => {
-    console.log(`[renderer pageerror] ${err.stack || err.message}`);
-  });
-  window.on('console', (msg) => {
-    console.log(`[renderer console:${msg.type()}] ${msg.text()}`);
-  });
+  window = await getMainWindow(electronApp);
 
   await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
   await waitForAppReady(window);

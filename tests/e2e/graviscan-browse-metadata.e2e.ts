@@ -25,6 +25,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import { closeElectronApp } from './helpers/electron-cleanup';
 import { waitForAppReady } from './helpers/app-ready';
+import { getMainWindow } from './helpers/main-window';
 import { resetTestDatabase } from './helpers/test-database';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -91,34 +92,7 @@ async function launchElectronApp() {
     } as Record<string, string>,
   });
 
-  // TEMPORARY DIAGNOSTIC: main-process console.log/warn/error (e.g.
-  // '[GraviScan:UPLOAD]', '[BoxBackup]') never appeared in CI output for
-  // this file's Box-backup test, because this file only ever captured
-  // renderer-side pageerror/console below, never the Electron main
-  // process's own stdout/stderr. Added per the pattern in
-  // tests/e2e/accession-excel-upload.e2e.ts — remove once the Box-backup
-  // investigation (candidate bug 5, PR #290) is resolved.
-  electronApp.process().stdout?.on('data', (data) => {
-    console.log(`[electron-main stdout] ${data.toString().trimEnd()}`);
-  });
-  electronApp.process().stderr?.on('data', (data) => {
-    console.log(`[electron-main stderr] ${data.toString().trimEnd()}`);
-  });
-
-  const windows = await electronApp.windows();
-  window = windows.find((w) => w.url().includes('localhost')) || windows[0];
-
-  // TEMPORARY DIAGNOSTIC: see tests/e2e/accession-excel-upload.e2e.ts for
-  // context (E2E CI hang investigation, PR #290). Added here too because
-  // this file's Metadata-navigation tests are still failing after the
-  // exceljs/require() fix, and this file previously had no error capture
-  // at all — remove once resolved.
-  window.on('pageerror', (err) => {
-    console.log(`[renderer pageerror] ${err.stack || err.message}`);
-  });
-  window.on('console', (msg) => {
-    console.log(`[renderer console:${msg.type()}] ${msg.text()}`);
-  });
+  window = await getMainWindow(electronApp);
 
   await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
   await waitForAppReady(window);

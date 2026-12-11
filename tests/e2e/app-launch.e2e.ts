@@ -38,6 +38,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { closeElectronApp } from './helpers/electron-cleanup';
 import { waitForAppReady } from './helpers/app-ready';
+import { getMainWindow } from './helpers/main-window';
 import {
   createTestBloomConfig,
   cleanupTestBloomConfig,
@@ -120,15 +121,8 @@ test.describe('Electron App Launch', () => {
       >,
     });
 
-    // Get the first window that opens
-    // WORKAROUND for DevTools race condition (GitHub issue #10964):
-    // firstWindow() may return DevTools window instead of main window
-    // Solution: Get all windows and filter for localhost
-    // Reference: openspec/changes/add-e2e-testing-framework/design.md (Known Issue 1)
-    const windows = await electronApp.windows();
-
-    // Find the main window (not DevTools)
-    window = windows.find((w) => w.url().includes('localhost')) || windows[0];
+    // Not firstWindow(): it may return the DevTools window (Playwright issue #10964).
+    window = await getMainWindow(electronApp);
 
     // Wait for the window to be ready
     await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
