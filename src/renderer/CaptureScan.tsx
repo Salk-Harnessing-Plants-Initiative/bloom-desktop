@@ -25,6 +25,7 @@ import type {
 import {
   DEFAULT_CAMERA_SETTINGS,
   formatCameraSetting,
+  isCameraSettingsLoadError,
   withoutSource,
 } from '../types/camera';
 import { DEFAULT_DAQ_SETTINGS } from '../types/daq';
@@ -418,7 +419,10 @@ export function CaptureScan() {
         const settings = await window.electron.camera.getSettings();
         console.log('[CaptureScan] Got settings:', settings);
 
-        if (settings) {
+        // Station settings only fill the preview before an experiment is chosen,
+        // so an unreadable settings file falls back to the defaults here; Camera
+        // Settings is where it's reported (#532).
+        if (settings && !isCameraSettingsLoadError(settings)) {
           // Settings applied on Camera Settings, or saved on this station (#440).
           // Where they came from isn't a camera setting, so it isn't passed on.
           setCameraSettings(withoutSource(settings) as CameraSettings);

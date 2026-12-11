@@ -324,6 +324,14 @@ export class ScannerProcess extends EventEmitter {
       }
     }
 
+    // A scan with no images on disk isn't a scan: report it as not saved
+    // instead of storing an empty scan (#532)
+    if (images.length === 0) {
+      throw new Error(
+        `No images were found in ${scanResult.output_path}, so the scan was not saved.`
+      );
+    }
+
     // Get camera settings for database record
     const cameraSettings = settings.camera;
 

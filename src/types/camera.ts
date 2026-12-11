@@ -204,6 +204,24 @@ export interface CameraSettingsWithSource extends CameraSettings {
   saveError?: { code: CameraSettingsSaveErrorCode; message: string };
 }
 
+/**
+ * What camera:get-settings returns when the saved settings file exists but can't be
+ * used: why, so the page can say so instead of offering defaults to save over it (#532).
+ */
+export interface CameraSettingsLoadError {
+  loadError: string;
+}
+
+export function isCameraSettingsLoadError(
+  value: unknown
+): value is CameraSettingsLoadError {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as CameraSettingsLoadError).loadError === 'string'
+  );
+}
+
 /** The settings to send to the camera: without where they came from. */
 export function withoutSource<T extends object>(
   settings: T

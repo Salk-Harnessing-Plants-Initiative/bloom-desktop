@@ -5,14 +5,17 @@ import * as path from 'path';
 import {
   CAMERA_SETTINGS_FILE,
   createCameraSettingsSession,
+  keepUnreadableCameraSettings,
   loadSavedCameraSettings,
   parseSavedCameraSettings,
+  readSavedCameraSettings,
   saveCameraSettings,
   saveErrorCode,
 } from '../../src/main/camera-settings-store';
 import {
   DEFAULT_CAMERA_SETTINGS,
   formatCameraSetting,
+  isCameraSettingsLoadError,
   withoutSource,
 } from '../../src/types/camera';
 
@@ -315,6 +318,120 @@ describe('camera settings session', () => {
 
     expect(first).toMatchObject({ exposure_time: 12000, source: 'saved' });
     expect(second).toMatchObject({ exposure_time: 12000, source: 'saved' });
+  });
+});
+
+describe('an unreadable settings file (#532)', () => {
+  const GOOD = { exposure_time: 12000, gain: 120, gamma: 1.2 };
+  const keptCopies = () =>
+    fs.readdirSync(dir).filter((f) => f.includes('.unreadable-'));
+
+  it('tells a missing file, saved settings and an unreadable file apart', async () => {
+    expect(await readSavedCameraSettings(file)).toEqual({ settings: null });
+
+    await saveCameraSettings(file, GOOD);
+    expect(await readSavedCameraSettings(file)).toEqual({ settings: GOOD });
+
+    fs.writeFileSync(file, 'not json');
+    const unreadable = await readSavedCameraSettings(file);
+    expect(unreadable.settings).toBeNull();
+    expect(unreadable.error).toMatch(/JSON/);
+  });
+
+  it('says why a file with out-of-range values is unreadable', async () => {
+    fs.writeFileSync(file, JSON.stringify({ ...GOOD, gain: 9999 }));
+    expect((await readSavedCameraSettings(file)).error).toBe(
+      'values missing or out of range'
+    );
+  });
+
+  it('reports a load error instead of "no settings", and logs it', async () => {
+    fs.writeFileSync(file, 'not json');
+    const log = vi.fn();
+
+    const result = await session(log).get();
+
+    expect(result).toEqual({ loadError: expect.stringMatching(/JSON/) });
+    expect(isCameraSettingsLoadError(result)).toBe(true);
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining(`[Camera] Couldn't use ${CAMERA_SETTINGS_FILE}`)
+    );
+  });
+
+  it('reads the file again on the next get (Retry), and loads it once fixed', async () => {
+    fs.writeFileSync(file, 'not json');
+    const s = session();
+    expect(await s.get()).toHaveProperty('loadError');
+
+    fs.writeFileSync(file, JSON.stringify(GOOD));
+
+    expect(await s.get()).toMatchObject({ ...GOOD, source: 'saved' });
+  });
+
+  it('keeps a copy of the unreadable file before an Apply replaces it', async () => {
+    fs.writeFileSync(file, 'not json');
+    const log = vi.fn();
+    const s = session(log);
+    await s.get();
+
+    const result = await s.applied(GOOD);
+
+    expect(result.saved).toBe(true);
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(GOOD);
+    const kept = keptCopies();
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatch(
+      new RegExp(`^${CAMERA_SETTINGS_FILE}\\.unreadable-`)
+    );
+    expect(fs.readFileSync(path.join(dir, kept[0]), 'utf8')).toBe('not json');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining(kept[0]));
+    expect(await s.get()).toMatchObject({ ...GOOD, source: 'applied' });
+  });
+
+  it('keeps a copy even when Apply comes before the file was ever read', async () => {
+    fs.writeFileSync(file, 'not json');
+
+    await session().applied(GOOD);
+
+    expect(keptCopies()).toHaveLength(1);
+  });
+
+  it('never overwrites an earlier copy', async () => {
+    const now = new Date('2026-12-11T10:00:00Z');
+    fs.writeFileSync(file, 'first');
+    const firstCopy = await keepUnreadableCameraSettings(file, now);
+    fs.writeFileSync(file, 'second');
+    const secondCopy = await keepUnreadableCameraSettings(file, now);
+
+    expect(secondCopy).not.toBe(firstCopy);
+    expect(fs.readFileSync(firstCopy, 'utf8')).toBe('first');
+    expect(fs.readFileSync(secondCopy, 'utf8')).toBe('second');
+  });
+
+  it("doesn't save over the file when no copy can be kept, and says why", async () => {
+    fs.writeFileSync(file, 'not json');
+    const copyFile = vi
+      .spyOn(fs.promises, 'copyFile')
+      .mockRejectedValue(
+        Object.assign(new Error('ENOSPC: no space left'), { code: 'ENOSPC' })
+      );
+    try {
+      const result = await session().applied(GOOD);
+
+      expect(result.saved).toBe(false);
+      expect(result.saveError?.code).toBe('CAM-SAVE-03');
+      expect(fs.readFileSync(file, 'utf8')).toBe('not json');
+    } finally {
+      copyFile.mockRestore();
+    }
+  });
+
+  it("doesn't keep a copy of a good file", async () => {
+    await saveCameraSettings(file, GOOD);
+
+    await session().applied({ ...GOOD, gain: 150 });
+
+    expect(keptCopies()).toEqual([]);
   });
 });
 

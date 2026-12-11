@@ -4,9 +4,10 @@
  * preview before an experiment is chosen. Applied settings persist to the backend.
  */
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Streamer } from '../components/Streamer';
 import { CameraSettingsForm } from '../components/CameraSettingsForm';
+import { CameraSettingsLoadErrorNotice } from '../components/CameraSettingsLoadErrorNotice';
 import {
   CameraSaveErrorCodes,
   CameraSaveErrorNotice,
@@ -15,6 +16,7 @@ import {
   type CameraSettings,
   type CameraSettingsSource,
   type CameraSettingsWithSource,
+  isCameraSettingsLoadError,
   withoutSource,
 } from '../types/camera';
 
@@ -44,6 +46,9 @@ export function StationCameraSettings() {
     useState<CameraSettingsWithSource['saveError']>(undefined);
   // An Apply is in progress: the button is disabled, so a double-click applies once.
   const [applying, setApplying] = useState(false);
+  // Why the saved settings file can't be read: shown instead of the form until it
+  // loads on Retry, or the user chooses to start from the defaults (#532).
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Hide the "applied" confirmation after a few seconds.
   useEffect(() => {
@@ -52,27 +57,33 @@ export function StationCameraSettings() {
     return () => clearTimeout(timer);
   }, [applied]);
 
-  // Load existing settings on mount
-  useEffect(() => {
-    const loadSettings = async () => {
-      console.log('[CameraSettings] Loading settings on mount');
-      const settings = await window.electron.camera.getSettings();
-      console.log('[CameraSettings] Got settings:', settings);
-      if (settings) {
-        console.log('[CameraSettings] Updating state with settings');
-        const values = withoutSource(settings);
-        setSource(settings.source ?? null);
-        // A failed save is still reported after leaving the page and coming back.
-        setSaveError(settings.saveError);
-        setCurrentSettings(values);
-        setEditedSettings(values);
-        setShowPreview(true); // Show preview if settings exist
-      } else {
-        console.log('[CameraSettings] No settings found, using defaults');
-      }
-    };
-    loadSettings();
+  // Load existing settings on mount, and again on Retry
+  const loadSettings = useCallback(async () => {
+    console.log('[CameraSettings] Loading settings');
+    const settings = await window.electron.camera.getSettings();
+    console.log('[CameraSettings] Got settings:', settings);
+    if (isCameraSettingsLoadError(settings)) {
+      setLoadError(settings.loadError);
+      return;
+    }
+    setLoadError(null);
+    if (settings) {
+      console.log('[CameraSettings] Updating state with settings');
+      const values = withoutSource(settings);
+      setSource(settings.source ?? null);
+      // A failed save is still reported after leaving the page and coming back.
+      setSaveError(settings.saveError);
+      setCurrentSettings(values);
+      setEditedSettings(values);
+      setShowPreview(true); // Show preview if settings exist
+    } else {
+      console.log('[CameraSettings] No settings found, using defaults');
+    }
   }, []);
+
+  useEffect(() => {
+    loadSettings();
+  }, [loadSettings]);
 
   // Track if settings have changed
   useEffect(() => {
@@ -155,17 +166,28 @@ export function StationCameraSettings() {
               Settings
             </h2>
 
-            <CameraSettingsForm
-              settings={editedSettings}
-              onChange={setEditedSettings}
-              onApply={handleApply}
-              onReset={handleReset}
-              applying={applying}
-              showActions={true}
-            />
+            {loadError ? (
+              <CameraSettingsLoadErrorNotice
+                error={loadError}
+                onRetry={loadSettings}
+                onStartFromDefaults={() => setLoadError(null)}
+              />
+            ) : (
+              <CameraSettingsForm
+                settings={editedSettings}
+                onChange={setEditedSettings}
+                onApply={handleApply}
+                onReset={handleReset}
+                applying={applying}
+                showActions={true}
+              />
+            )}
 
             {/* Status Info */}
-            <div className="mt-6 pt-4 border-t border-gray-200">
+            <div
+              className="mt-6 pt-4 border-t border-gray-200"
+              hidden={loadError !== null}
+            >
               <div className="flex items-center gap-2 text-sm text-gray-600">
                 <span
                   className={`w-2 h-2 rounded-full ${
