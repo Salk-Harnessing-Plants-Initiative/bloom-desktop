@@ -58,8 +58,19 @@ function freshDatabase(): Database.Database {
 
 describe('pilot database indexes after the upgrade', () => {
   let tempDir: string | undefined;
+  /** Every database a test opens, so one left open by a failed assertion is still closed. */
+  let openDatabases: Database.Database[] = [];
+
+  function tracked(db: Database.Database): Database.Database {
+    openDatabases.push(db);
+    return db;
+  }
 
   afterEach(() => {
+    // Close first: on Windows an open database file can't be deleted (EBUSY), which
+    // would hide the assertion that actually failed.
+    for (const db of openDatabases) if (db.open) db.close();
+    openDatabases = [];
     if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
     tempDir = undefined;
   });
@@ -69,7 +80,7 @@ describe('pilot database indexes after the upgrade', () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bloom-pilot-indexes-'));
     const dbPath = path.join(tempDir, 'bloom.db');
     fs.copyFileSync(PILOT_FIXTURE, dbPath);
-    const db = new Database(dbPath);
+    const db = tracked(new Database(dbPath));
     for (const name of INDEXES_NOT_IN_PILOT) db.exec(`DROP INDEX "${name}"`);
     expect(indexNames(db)).toEqual([
       'Phenotyper_email_key',
@@ -84,20 +95,18 @@ describe('pilot database indexes after the upgrade', () => {
     await upgradeDatabase(dbPath);
 
     // As on a station: the update runs the migrations the converter didn't mark as done.
-    const db = new Database(dbPath);
+    const db = tracked(new Database(dbPath));
     for (const name of migrationNames().filter((n) => !(n in MIGRATIONS))) {
       db.exec(migrationSql(name));
     }
-    const fresh = freshDatabase();
+    const fresh = tracked(freshDatabase());
 
     expect(indexNames(db)).toContain('Image_scan_id_idx');
     expect(indexNames(db)).toEqual(indexNames(fresh));
-    db.close();
-    fresh.close();
   });
 
   it('leaves a database that already has the image index unchanged', () => {
-    const db = freshDatabase();
+    const db = tracked(freshDatabase());
     const before = indexNames(db);
 
     expect(() => db.exec(migrationSql(IMAGE_INDEX_MIGRATION))).not.toThrow();
@@ -105,6 +114,5 @@ describe('pilot database indexes after the upgrade', () => {
     expect(
       indexNames(db).filter((name) => name === 'Image_scan_id_idx')
     ).toHaveLength(1);
-    db.close();
   });
 });
