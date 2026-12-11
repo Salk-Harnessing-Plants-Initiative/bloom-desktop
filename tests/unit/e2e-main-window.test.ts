@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import type { ChildProcess } from 'child_process';
 import type { Page } from '@playwright/test';
 import { getMainWindow } from '../e2e/helpers/main-window';
 
@@ -14,13 +15,35 @@ function fakeWindow(url: string): Page {
   return { url: () => url } as unknown as Page;
 }
 
-/** A fake app whose windows open after the given delays (ms). */
-function fakeApp(opening: Array<{ url: string; afterMs: number }>) {
+interface FakeExit {
+  afterMs: number;
+  exitCode: number | null;
+  signalCode: NodeJS.Signals | null;
+}
+
+/** A fake app whose windows open after the given delays (ms), and that may exit. */
+function fakeApp(
+  opening: Array<{ url: string; afterMs: number }>,
+  exit?: FakeExit
+) {
   const open: Page[] = [];
   for (const { url, afterMs } of opening) {
     setTimeout(() => open.push(fakeWindow(url)), afterMs);
   }
-  return { windows: () => [...open] };
+  const proc = {
+    exitCode: null as number | null,
+    signalCode: null as NodeJS.Signals | null,
+  };
+  if (exit) {
+    setTimeout(() => {
+      proc.exitCode = exit.exitCode;
+      proc.signalCode = exit.signalCode;
+    }, exit.afterMs);
+  }
+  return {
+    windows: () => [...open],
+    process: () => proc as unknown as ChildProcess,
+  };
 }
 
 describe('getMainWindow', () => {
@@ -56,6 +79,28 @@ describe('getMainWindow', () => {
 
     await expect(getMainWindow(app, { timeout: 300 })).rejects.toThrow(
       'The app opened no window within 300 ms'
+    );
+  });
+
+  it('fails at once, with the exit code, when the app exits before opening a window', async () => {
+    const app = fakeApp([], { afterMs: 50, exitCode: 1, signalCode: null });
+    const started = Date.now();
+
+    await expect(getMainWindow(app, { timeout: 5000 })).rejects.toThrow(
+      'The app exited (code 1) before opening a window'
+    );
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it('names the signal when the app is killed before opening a window', async () => {
+    const app = fakeApp([], {
+      afterMs: 50,
+      exitCode: null,
+      signalCode: 'SIGSEGV',
+    });
+
+    await expect(getMainWindow(app, { timeout: 5000 })).rejects.toThrow(
+      'The app exited (signal SIGSEGV) before opening a window'
     );
   });
 });

@@ -22,12 +22,14 @@ const isAppWindow = (window: Page) => window.url().includes('localhost');
  *
  * If no window loads from localhost in time but another window is open, that window
  * is returned, as the tests did before this helper. With no window at all, it throws.
+ * If the app exits first (a crash at startup), it throws at once with the exit code or
+ * signal, instead of waiting out the timeout on every test.
  *
- * @param electronApp - The launched app (only its `windows()` is used)
+ * @param electronApp - The launched app (only `windows()` and `process()` are used)
  * @param options.timeout - Max time to wait in ms (default: 30000)
  */
 export async function getMainWindow(
-  electronApp: Pick<ElectronApplication, 'windows'>,
+  electronApp: Pick<ElectronApplication, 'windows' | 'process'>,
   options: { timeout?: number } = {}
 ): Promise<Page> {
   const { timeout = MAIN_WINDOW_TIMEOUT_MS } = options;
@@ -37,6 +39,12 @@ export async function getMainWindow(
     const windows = electronApp.windows();
     const appWindow = windows.find(isAppWindow);
     if (appWindow) return appWindow;
+    const { exitCode, signalCode } = electronApp.process();
+    if (exitCode !== null || signalCode !== null) {
+      const how =
+        exitCode !== null ? `code ${exitCode}` : `signal ${signalCode}`;
+      throw new Error(`The app exited (${how}) before opening a window`);
+    }
     if (Date.now() >= deadline) {
       if (windows[0]) return windows[0];
       throw new Error(`The app opened no window within ${timeout} ms`);
