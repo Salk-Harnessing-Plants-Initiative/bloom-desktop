@@ -248,61 +248,6 @@ describe('CameraSettings Apply feedback', () => {
     ).toBeInTheDocument();
   });
 
-  describe('when the saved settings file cannot be read (#532)', () => {
-    const LOAD_ERROR = { loadError: 'Unexpected token o in JSON' };
-
-    it('shows the reason and Retry instead of a defaults form to apply', async () => {
-      mockGetSettings.mockResolvedValue(LOAD_ERROR);
-      render(<CameraSettings />, { wrapper: StationPage });
-
-      expect(await screen.findByRole('alert')).toHaveTextContent(
-        "Couldn't read this station's saved camera settings: Unexpected token o in JSON"
-      );
-      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
-      expect(
-        screen.queryByRole('button', { name: /Apply Settings/i })
-      ).not.toBeInTheDocument();
-      // The status under the form is hidden with it.
-      expect(screen.getByText('Defaults (not saved yet)')).not.toBeVisible();
-    });
-
-    it('loads the settings on Retry once the file is fixed', async () => {
-      mockGetSettings.mockResolvedValueOnce(LOAD_ERROR).mockResolvedValueOnce({
-        exposure_time: 12000,
-        gain: 120,
-        gamma: 1.2,
-        source: 'saved',
-      });
-      render(<CameraSettings />, { wrapper: StationPage });
-
-      fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
-
-      expect(
-        await screen.findByText('Saved for future sessions')
-      ).toBeInTheDocument();
-      expect(screen.getAllByDisplayValue('12000').length).toBeGreaterThan(0);
-      expect(mockGetSettings).toHaveBeenCalledTimes(2);
-    });
-
-    it('offers to start from the defaults, saying the old file is kept', async () => {
-      mockGetSettings.mockResolvedValue(LOAD_ERROR);
-      render(<CameraSettings />, { wrapper: StationPage });
-
-      expect(
-        await screen.findByText(/a copy of the current file is kept/i)
-      ).toBeInTheDocument();
-      fireEvent.click(
-        screen.getByRole('button', { name: 'Start from defaults' })
-      );
-
-      expect(
-        screen.getByRole('button', { name: /Apply Settings/i })
-      ).toBeInTheDocument();
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-      expect(screen.getAllByDisplayValue('10000').length).toBeGreaterThan(0);
-    });
-  });
-
   it('shows the error and keeps "Changes not applied yet" when the camera rejects the settings', async () => {
     mockConfigure.mockResolvedValue({
       success: false,

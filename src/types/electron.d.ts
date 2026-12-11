@@ -8,7 +8,6 @@
 import {
   CameraSettings,
   CameraConfigureResult,
-  CameraSettingsLoadError,
   CameraSettingsWithSource,
   CapturedImage,
   DetectedCamera,
@@ -294,12 +293,9 @@ export interface CameraAPI {
 
   /**
    * Get current camera settings
-   * @returns Promise resolving to current camera settings (or null if not configured,
-   * or the reason when the saved settings file can't be used)
+   * @returns Promise resolving to current camera settings (or null if not configured)
    */
-  getSettings: () => Promise<
-    CameraSettingsWithSource | CameraSettingsLoadError | null
-  >;
+  getSettings: () => Promise<CameraSettingsWithSource | null>;
 
   /**
    * Register callback for camera trigger events
