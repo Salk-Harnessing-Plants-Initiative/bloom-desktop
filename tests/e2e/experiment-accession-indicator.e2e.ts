@@ -24,6 +24,7 @@ import path from 'path';
 import fs from 'fs';
 import { closeElectronApp } from './helpers/electron-cleanup';
 import { waitForAppReady } from './helpers/app-ready';
+import { getMainWindow } from './helpers/main-window';
 import {
   createTestBloomConfig,
   cleanupTestBloomConfig,
@@ -69,9 +70,7 @@ async function launchElectronApp() {
     } as Record<string, string>,
   });
 
-  // Get the main window
-  const windows = await electronApp.windows();
-  window = windows.find((w) => w.url().includes('localhost')) || windows[0];
+  window = await getMainWindow(electronApp);
 
   // Wait for window to be ready
   await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
