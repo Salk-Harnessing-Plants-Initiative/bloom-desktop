@@ -51,6 +51,13 @@ function markScanFailed(metadataDir: string | null, error: string): void {
   }
 }
 
+/** The scan's folder holds no frame images: an empty scan isn't saved (#532). */
+class NoScanImagesError extends Error {
+  constructor(folder: string) {
+    super(`No images were found in ${folder}, so the scan was not saved.`);
+  }
+}
+
 /**
  * Scanner process manager for coordinated scanning operations.
  *
@@ -199,12 +206,16 @@ export class ScannerProcess extends EventEmitter {
           result.db_saved = true;
           console.log('[Scanner] Scan saved to database:', scanId);
         } catch (error) {
-          // Images were captured, so the scan itself still succeeded, but
-          // report the failed save so the UI does not claim success (#392)
+          // Report the failed save so the UI does not claim success (#392)
           const message =
             error instanceof Error ? error.message : 'Unknown error';
           result.db_saved = false;
           result.db_save_error = message;
+          if (error instanceof NoScanImagesError) {
+            // No frames on disk: the scan failed, and its metadata.json says so (#532)
+            result.db_save_no_images = true;
+            markScanFailed(metadataDir, message);
+          }
           // Log the full error: Prisma's code/meta and the stack are what
           // diagnose a failed save on a station
           console.error('[Scanner] Failed to save scan to database:', error);
@@ -314,14 +325,17 @@ export class ScannerProcess extends EventEmitter {
         const frameMatch = file.match(/^(\d+)\.png$/);
         if (frameMatch) {
           const frameNumber = parseInt(frameMatch[1], 10);
-          const status: ImageStatus = 'pending';
           images.push({
             frame_number: frameNumber, // Already 1-indexed (pilot compatible)
             path: imagePath,
-            status,
+            status: 'pending',
           });
         }
       }
+    }
+
+    if (images.length === 0) {
+      throw new NoScanImagesError(scanResult.output_path);
     }
 
     // Get camera settings for database record

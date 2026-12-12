@@ -463,7 +463,8 @@ export function CaptureScan() {
           id: `scan-${Date.now()}`,
           plantQrCode: metadata.plantQrCode,
           timestamp: new Date(),
-          framesCaptured: result.frames_captured,
+          // A scan with no images on disk has no frames, whatever Python counted (#532).
+          framesCaptured: result.db_save_no_images ? 0 : result.frames_captured,
           success: !dbSaveFailed,
           outputPath: toRelativeScanPath(result.output_path, scansDir),
         };
@@ -473,6 +474,7 @@ export function CaptureScan() {
           setUnsavedScan({
             outputPath: result.output_path,
             error: result.db_save_error,
+            noImages: result.db_save_no_images,
           });
         } else {
           // Show success message

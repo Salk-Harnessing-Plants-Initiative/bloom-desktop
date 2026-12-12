@@ -208,6 +208,29 @@ describe('CaptureScan scan outcome (#392)', () => {
     expect(screen.getByText(/✗ 72 frames/)).toBeInTheDocument();
   });
 
+  it('says no images were found, and lists 0 frames, for a scan with no images (#532)', async () => {
+    const onComplete = await startScan();
+
+    act(() => {
+      onComplete({
+        success: true,
+        frames_captured: 72,
+        output_path: OUTPUT_PATH,
+        db_saved: false,
+        db_save_error: `No images were found in ${OUTPUT_PATH}, so the scan was not saved.`,
+        db_save_no_images: true,
+      });
+    });
+
+    const warning = await screen.findByTestId('scan-not-saved-warning');
+    expect(warning).toHaveTextContent(
+      'No images were found for this scan, so it was not saved.'
+    );
+    expect(warning).not.toHaveTextContent(/NOT saved to the database/);
+    expect(screen.queryByText(SUCCESS_TEXT)).not.toBeInTheDocument();
+    expect(screen.getByText(/✗ 0 frames/)).toBeInTheDocument();
+  });
+
   it('keeps the warning until dismissed, and clears it when the next scan starts', async () => {
     const onComplete = await startScan();
     act(() => {

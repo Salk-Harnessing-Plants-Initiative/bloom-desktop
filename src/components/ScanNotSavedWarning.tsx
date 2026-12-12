@@ -2,8 +2,9 @@
  * ScanNotSavedWarning Component
  *
  * Shown on Capture Scan when the images were captured but the Scan/Image
- * rows could not be written to the database (#392). Stays visible until
- * dismissed or the next scan starts, so the operator can note the folder.
+ * rows could not be written to the database (#392), or when no images were
+ * found for the scan (#532). Stays visible until dismissed or the next scan
+ * starts, so the operator can note the folder.
  */
 
 export interface UnsavedScan {
@@ -11,6 +12,8 @@ export interface UnsavedScan {
   outputPath: string;
   /** Database error message */
   error?: string;
+  /** No frame images were found in the folder, so there was nothing to save (#532) */
+  noImages?: boolean;
 }
 
 /**
@@ -58,15 +61,17 @@ export function ScanNotSavedWarning({
           </svg>
           <div className="text-red-800 min-w-0">
             <p className="font-medium">
-              Scan images were captured but NOT saved to the database.
+              {scan.noImages
+                ? 'No images were found for this scan, so it was not saved.'
+                : 'Scan images were captured but NOT saved to the database.'}
             </p>
             <p className="text-sm mt-1">
-              This scan will not appear in Browse Scans or Export and will not
-              be uploaded. Note the folder below and report the problem before
-              rescanning this plant.
+              {scan.noImages
+                ? 'Rescan this plant. If it happens again, note the folder below and report the problem.'
+                : 'This scan will not appear in Browse Scans or Export and will not be uploaded. Note the folder below and report the problem before rescanning this plant.'}
             </p>
             <p className="text-sm mt-1">
-              Images on disk:{' '}
+              {scan.noImages ? 'Scan folder:' : 'Images on disk:'}{' '}
               <span
                 className="font-mono break-all"
                 data-testid="scan-not-saved-path"
@@ -74,7 +79,7 @@ export function ScanNotSavedWarning({
                 {scan.outputPath}
               </span>
             </p>
-            {scan.error && errorCause(scan.error) && (
+            {!scan.noImages && scan.error && errorCause(scan.error) && (
               <p
                 className="text-sm mt-1 truncate"
                 title={scan.error}

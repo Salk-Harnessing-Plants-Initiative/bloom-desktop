@@ -43,6 +43,8 @@ describe('ScannerProcess — IPC response id does not leak into the DB', () => {
   it('does not include the sendCommand response id in the Prisma create data', async () => {
     const outputDir = path.join(testDir, 'scan-output');
     fs.mkdirSync(outputDir, { recursive: true });
+    // A scan with no images isn't saved (#532), so give it one frame
+    fs.writeFileSync(path.join(outputDir, '001.png'), '');
 
     // Simulate the new correlation-tagged IPC response shape (#47) — every
     // sendCommand() response now carries an `id` field.
