@@ -200,6 +200,8 @@ export function BrowseScans() {
         fetchScans();
       } else {
         setError(result.error || 'Failed to upload scan');
+        // Some frames may have changed status even though the scan failed
+        fetchScans();
       }
     } catch (err) {
       console.error('Error uploading scan:', err);
@@ -249,6 +251,8 @@ export function BrowseScans() {
         fetchScans();
       } else {
         setError(result.error || 'Batch upload failed');
+        // The scans that did upload should show it
+        fetchScans();
       }
     } catch (err) {
       console.error('Error during batch upload:', err);

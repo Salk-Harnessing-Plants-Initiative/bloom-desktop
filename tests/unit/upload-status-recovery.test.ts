@@ -1,70 +1,102 @@
 /**
- * resetStuckUploads: frames left at 'uploading' by an earlier run are set to
- * 'failed' on start-up, so they can be retried (#550).
+ * resetStuckUploads: on start-up, frames left at 'uploading' are set to 'failed'
+ * so they can be retried, but only for scans with no accession (#550). Frames of
+ * other scans may already be in Bloom, so they are left alone. Runs on a copy of
+ * the migrated template database.
  */
-import { describe, it, expect, vi } from 'vitest';
-import type { ImageStatus } from '../../src/types/database';
+import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
+import fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { PrismaClient } from '@prisma/client';
+import { TEMPLATE_DB_ABSOLUTE_PATH } from './global-setup';
 import { resetStuckUploads } from '../../src/main/upload-status-recovery';
 
-function dbWith(statuses: ImageStatus[]) {
-  const images = statuses.map((status, i) => ({ id: `img-${i}`, status }));
-  return {
-    images,
-    image: {
-      updateMany: vi.fn(
-        async (args: {
-          where: { status: ImageStatus };
-          data: { status: ImageStatus };
-        }) => {
-          let count = 0;
-          for (const image of images) {
-            if (image.status === args.where.status) {
-              image.status = args.data.status;
-              count++;
-            }
-          }
-          return { count };
-        }
-      ),
+const privateDbPath =
+  fs.mkdtempSync(path.join(os.tmpdir(), 'bloom-stuck-uploads-db-')) +
+  path.sep +
+  'dev.db';
+fs.copyFileSync(TEMPLATE_DB_ABSOLUTE_PATH, privateDbPath);
+const prisma = new PrismaClient({
+  datasources: { db: { url: `file:${privateDbPath}` } },
+});
+
+afterAll(async () => {
+  await prisma.$disconnect();
+});
+
+async function scanWith(accession: string | null, statuses: string[]) {
+  const experiment = await prisma.experiment.create({
+    data: { name: 'Canola', species: 'Canola' },
+  });
+  const phenotyper = await prisma.phenotyper.create({
+    data: { name: 'P', email: `p-${Math.random()}@x` },
+  });
+  return prisma.scan.create({
+    data: {
+      experiment_id: experiment.id,
+      phenotyper_id: phenotyper.id,
+      scanner_name: 'SlowScanner',
+      plant_id: 'Bn9-23',
+      accession_name: accession,
+      path: '/scans/s',
+      num_frames: statuses.length,
+      exposure_time: 10000,
+      gain: 0,
+      brightness: 0,
+      contrast: 0,
+      gamma: 1,
+      seconds_per_rot: 7,
+      wave_number: 1,
+      plant_age_days: 7,
+      images: {
+        create: statuses.map((status, i) => ({
+          frame_number: i + 1,
+          path: `${i + 1}.png`,
+          status,
+        })),
+      },
     },
-  };
+  });
 }
 
+const statusesOf = async (scanId: string) =>
+  (
+    await prisma.image.findMany({
+      where: { scan_id: scanId },
+      orderBy: { frame_number: 'asc' },
+    })
+  ).map((i) => i.status);
+
 describe('resetStuckUploads (#550)', () => {
-  it("sets every 'uploading' frame to 'failed' and leaves the others", async () => {
-    const db = dbWith([
-      'uploading',
-      'pending',
-      'uploaded',
-      'failed',
-      'uploading',
-    ]);
+  beforeEach(async () => {
+    await prisma.image.updateMany({ data: { status: 'uploaded' } });
+  });
+
+  it("sets 'uploading' frames of a scan with no accession to 'failed'", async () => {
+    const none = await scanWith(null, ['uploading', 'pending', 'uploading']);
+    const empty = await scanWith('', ['uploading', 'uploaded']);
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
 
-    const count = await resetStuckUploads(db);
+    const count = await resetStuckUploads(prisma);
 
-    expect(count).toBe(2);
-    expect(db.images.map((i) => i.status)).toEqual([
-      'failed',
-      'pending',
-      'uploaded',
-      'failed',
-      'failed',
-    ]);
+    expect(count).toBe(3);
+    expect(await statusesOf(none.id)).toEqual(['failed', 'pending', 'failed']);
+    expect(await statusesOf(empty.id)).toEqual(['failed', 'uploaded']);
     expect(log).toHaveBeenCalledWith(
-      '[Upload] Reset 2 images left at uploading'
+      '[Upload] Reset 3 images left at uploading'
     );
     log.mockRestore();
   });
 
-  it('changes nothing and logs nothing when no frame is stuck', async () => {
-    const db = dbWith(['pending', 'uploaded']);
+  it('leaves frames of a scan with an accession at uploading, as they may already be in Bloom', async () => {
+    const scan = await scanWith('Col-0', ['uploading', 'uploaded']);
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
 
-    const count = await resetStuckUploads(db);
+    const count = await resetStuckUploads(prisma);
 
     expect(count).toBe(0);
-    expect(db.images.map((i) => i.status)).toEqual(['pending', 'uploaded']);
+    expect(await statusesOf(scan.id)).toEqual(['uploading', 'uploaded']);
     expect(log).not.toHaveBeenCalled();
     log.mockRestore();
   });

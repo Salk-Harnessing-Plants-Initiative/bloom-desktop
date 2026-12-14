@@ -17,6 +17,10 @@ import { scanListWhere } from './scan-filters';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { PaginatedScanSummariesResponse } from '../types/database';
 import { ImageUploader, UploadResult } from './image-uploader';
+import {
+  scanUploadResponse,
+  batchUploadResponse,
+} from './scan-upload-response';
 import { resolveScanPath } from './scan-protocol';
 import { getScansDir } from './config-store';
 import * as fs from 'fs';
@@ -2529,7 +2533,7 @@ export function registerDatabaseHandlers(deps: {
           'Scan',
           `id=${scanId} uploaded ${result.uploaded}/${result.total} images`
         );
-        return { success: true, data: result };
+        return scanUploadResponse(result);
       } catch (error) {
         console.error('[DB] Failed to upload scan:', error);
         return {
@@ -2561,7 +2565,7 @@ export function registerDatabaseHandlers(deps: {
           'Scan',
           `batch upload: ${scanIds.length} scans, ${totalUploaded}/${totalImages} images`
         );
-        return { success: true, data: results };
+        return batchUploadResponse(results);
       } catch (error) {
         console.error('[DB] Failed to batch upload scans:', error);
         return {

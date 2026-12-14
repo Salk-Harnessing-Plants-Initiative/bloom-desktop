@@ -24,6 +24,7 @@ import {
   getScansDir as getConfiguredScansDir,
 } from './config-store';
 import path from 'path';
+import { catchingStore, catchingUploader } from './upload-catching';
 import os from 'os';
 import type {
   TypedSupabaseClient,
@@ -430,37 +431,47 @@ export class ImageUploader {
 
     // Use bloom-fs uploadImages for coordinated storage + database upload
     // Note: bucket is hardcoded to "images" inside bloom-fs.
-    // If it throws, the frames it never reported are failed below, so none
+    // Bloom's calls are wrapped so one frame that throws is reported like any
+    // other failure, not stopping the call while other workers keep going. If
+    // it throws anyway, the frames it never reported are failed below, so none
     // is left at 'uploading' (#550).
     let thrown: string | null = null;
-    await uploadImagesFn(imagePaths, metadata, this.uploader, this.store, {
-      // Bounded concurrency for Bloom uploads. Each image is 3 round-trips
-      // (insert RPC → file upload → update RPC); 4 workers keeps HTTPS
-      // pipes saturated without overwhelming Bloom's API or the local
-      // network — same rationale as GraviScan's identical constant
-      // (graviscan-upload.ts's UPLOAD_CONCURRENCY). Evaluated against
-      // pilot issue #110 (which used 10 workers) and left as-is — no
-      // evidence current lab upload volume makes this a bottleneck.
-      nWorkers: 4,
-      pngCompression: 9,
-      before: (index: number) => {
-        // Called before each image upload starts
-        console.debug(
-          `[Upload] Uploading image ${index + 1}/${imagesToUpload.length}`
-        );
-      },
-      result: (
-        index: number,
-        _m: unknown,
-        created: number | null,
-        error: unknown
-      ) => {
-        recorded.push({ index, created, error });
-      },
-    }).catch((error: unknown) => {
+    try {
+      await uploadImagesFn(
+        imagePaths,
+        metadata,
+        catchingUploader(this.uploader),
+        catchingStore(this.store),
+        {
+          // Bounded concurrency for Bloom uploads. Each image is 3 round-trips
+          // (insert RPC → file upload → update RPC); 4 workers keeps HTTPS
+          // pipes saturated without overwhelming Bloom's API or the local
+          // network — same rationale as GraviScan's identical constant
+          // (graviscan-upload.ts's UPLOAD_CONCURRENCY). Evaluated against
+          // pilot issue #110 (which used 10 workers) and left as-is — no
+          // evidence current lab upload volume makes this a bottleneck.
+          nWorkers: 4,
+          pngCompression: 9,
+          before: (index: number) => {
+            // Called before each image upload starts
+            console.debug(
+              `[Upload] Uploading image ${index + 1}/${imagesToUpload.length}`
+            );
+          },
+          result: (
+            index: number,
+            _m: unknown,
+            created: number | null,
+            error: unknown
+          ) => {
+            recorded.push({ index, created, error });
+          },
+        }
+      );
+    } catch (error) {
       thrown = error instanceof Error ? error.message : 'Unknown error';
       console.error(`[Upload] Scan ${scanId} upload stopped:`, thrown);
-    });
+    }
 
     // Verify and write status for every recorded entry, bounded at the
     // same nWorkers concurrency as the upload phase (Decision 8) — an

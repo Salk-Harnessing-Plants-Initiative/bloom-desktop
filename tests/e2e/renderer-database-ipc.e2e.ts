@@ -321,17 +321,17 @@ test.describe('Renderer Database IPC - Accessions', () => {
       return (
         window as WindowWithElectron
       ).electron.database.accessions.createWithMappings(
-        { name: 'New Accession.xlsx' },
+        { name: 'New_Accession.xlsx' },
         [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }]
       );
     });
 
     expect(result.success).toBe(true);
-    expect(result.data.name).toBe('New Accession.xlsx');
+    expect(result.data.name).toBe('New_Accession.xlsx');
 
     // Verify in database, with its plant
     const accession = await prisma.accessions.findFirst({
-      where: { name: 'New Accession.xlsx' },
+      where: { name: 'New_Accession.xlsx' },
       include: { mappings: true },
     });
     expect(accession?.mappings).toHaveLength(1);
@@ -886,6 +886,10 @@ test.describe('Renderer Database IPC - Experiments (with Relations)', () => {
     const accession = await prisma.accessions.create({
       data: {
         name: 'Accession To Attach',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
       },
     });
 

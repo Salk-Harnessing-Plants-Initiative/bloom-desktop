@@ -165,6 +165,7 @@ export function ScanPreview() {
       const result = await window.electron.database.scans.upload(scanId);
       if (!result.success) {
         setUploadError(result.error || 'Upload failed');
+        fetchScan();
       } else {
         // Refresh scan data to show updated upload status
         fetchScan();
