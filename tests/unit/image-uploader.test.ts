@@ -720,6 +720,7 @@ describe('image-uploader (add-browse-scans Phase 5)', () => {
       const mockScan2: MockScan = {
         id: 'scan-456',
         plant_id: 'PLANT-002',
+        accession_name: 'ACC-002',
         images: [
           {
             id: 'img-4',

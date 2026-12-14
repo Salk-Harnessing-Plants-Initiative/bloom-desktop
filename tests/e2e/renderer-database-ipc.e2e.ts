@@ -316,36 +316,50 @@ test.describe('Renderer Database IPC - Accessions', () => {
     expect(result.data[0].name).toBe('Test Accession');
   });
 
-  test('should create accession from renderer', async () => {
+  test('should create accession with its plants from renderer', async () => {
     const result = await window.evaluate(() => {
-      return (window as WindowWithElectron).electron.database.accessions.create(
-        {
-          name: 'New Accession',
-        }
+      return (
+        window as WindowWithElectron
+      ).electron.database.accessions.createWithMappings(
+        { name: 'New Accession.xlsx' },
+        [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }]
       );
     });
 
     expect(result.success).toBe(true);
-    expect(result.data.name).toBe('New Accession');
+    expect(result.data.name).toBe('New Accession.xlsx');
 
-    // Verify in database
+    // Verify in database, with its plant
     const accession = await prisma.accessions.findFirst({
-      where: { name: 'New Accession' },
+      where: { name: 'New Accession.xlsx' },
+      include: { mappings: true },
     });
-    expect(accession).toBeDefined();
+    expect(accession?.mappings).toHaveLength(1);
   });
 
-  test('should handle error when creating accession with missing required field', async () => {
+  test('refuses an accession file with no plants (#550)', async () => {
     const result = await window.evaluate(() => {
-      return (window as WindowWithElectron).electron.database.accessions.create(
-        {
-          // Missing required name field
-        } as Record<string, never>
+      return (
+        window as WindowWithElectron
+      ).electron.database.accessions.createWithMappings(
+        { name: 'Empty.xlsx' },
+        []
       );
     });
 
     expect(result.success).toBe(false);
-    expect(result.error).toBeDefined();
+    expect(result.error).toContain('No rows to upload.');
+    expect(
+      await prisma.accessions.count({ where: { name: 'Empty.xlsx' } })
+    ).toBe(0);
+  });
+
+  test('has no way to create an accession file from a name alone (#550)', async () => {
+    const hasCreate = await window.evaluate(
+      () =>
+        'create' in (window as WindowWithElectron).electron.database.accessions
+    );
+    expect(hasCreate).toBe(false);
   });
 
   test('should update accession from renderer', async () => {

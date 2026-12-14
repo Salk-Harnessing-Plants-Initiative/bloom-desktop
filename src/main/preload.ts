@@ -39,7 +39,6 @@ import type {
   ScanCreateData,
   PhenotyperCreateData,
   ScientistCreateData,
-  AccessionCreateData,
   ImageCreateData,
   ScanFilters,
   PaginatedScanFilters,
@@ -356,8 +355,6 @@ const databaseAPI: DatabaseAPI = {
   },
   accessions: {
     list: () => ipcRenderer.invoke('db:accessions:list'),
-    create: (data: AccessionCreateData) =>
-      ipcRenderer.invoke('db:accessions:create', data),
     createWithMappings: (
       accessionData: { name: string },
       /** `row`: the spreadsheet row, so a refusal can name it. */

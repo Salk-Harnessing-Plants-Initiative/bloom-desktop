@@ -51,6 +51,7 @@ import {
   getDatabasePath,
 } from './database';
 import { registerDatabaseHandlers } from './database-handlers';
+import { resetStuckUploads } from './upload-status-recovery';
 import { registerScannerHandlers } from './scanner-handlers';
 import { createScanQuitGuard } from './scan-quit-guard';
 import { registerScanUploadAllHandlers } from './scan-upload-all-handlers';
@@ -1164,6 +1165,8 @@ app.on('ready', async () => {
   try {
     console.log('[Main] Initializing database...');
     await initializeDatabaseAsync();
+    // Before any upload can start: free frames an earlier run left at 'uploading'.
+    await resetStuckUploads(getDatabase());
     console.log('[Main] Database initialized, registering handlers...');
     registerDatabaseHandlers({
       markMetadataDeleted,

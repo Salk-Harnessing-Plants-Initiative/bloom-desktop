@@ -53,7 +53,6 @@ import {
   ScanCreateData,
   PhenotyperCreateData,
   ScientistCreateData,
-  AccessionCreateData,
   ImageCreateData,
   ScanFilters,
   PaginatedScanFilters,
@@ -633,9 +632,6 @@ export interface DatabaseAPI {
   };
   accessions: {
     list: () => Promise<DatabaseResponse<Accessions[]>>;
-    create: (
-      data: AccessionCreateData
-    ) => Promise<DatabaseResponse<Accessions>>;
     createWithMappings: (
       accessionData: { name: string },
       /** `row`: the spreadsheet row, so a refusal can name it. */

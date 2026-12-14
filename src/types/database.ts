@@ -251,11 +251,6 @@ export type PhenotyperCreateData = Prisma.PhenotyperCreateInput;
 export type ScientistCreateData = Prisma.ScientistCreateInput;
 
 /**
- * Data required to create a new accession
- */
-export type AccessionCreateData = Prisma.AccessionsCreateInput;
-
-/**
  * Data required to create new images (bulk)
  */
 export type ImageCreateData = Prisma.ImageCreateManyInput;

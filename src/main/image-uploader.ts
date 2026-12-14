@@ -46,6 +46,10 @@ const VERIFICATION_CONCURRENCY = 4;
 
 type VerificationOutcome = 'present' | 'missing' | 'inconclusive';
 
+/** Why a scan saved with no accession isn't sent: Bloom refuses it (#550). */
+export const NO_ACCESSION_MESSAGE =
+  "This scan has no accession. Add the plant's accession, then upload again.";
+
 // Default env path for credentials
 const BLOOM_DIR = path.join(os.homedir(), '.bloom');
 const ENV_PATH = path.join(BLOOM_DIR, '.env');
@@ -357,6 +361,19 @@ export class ImageUploader {
       };
     }
 
+    // Bloom refuses a frame with no accession: don't send the scan, and leave
+    // its frames as they are, so it stays waiting and can be retried (#550).
+    if (!scan.accession_name?.trim()) {
+      return {
+        success: false,
+        scanId,
+        uploaded: 0,
+        failed: 0,
+        total: 0,
+        errors: [NO_ACCESSION_MESSAGE],
+      };
+    }
+
     // Retry-skip (Decision 9): only attempt images not already
     // 'uploaded'. This tier does NOT re-verify already-'uploaded' images
     // (found unimplementable — no local record of a prior upload's
@@ -412,7 +429,10 @@ export class ImageUploader {
     }> = [];
 
     // Use bloom-fs uploadImages for coordinated storage + database upload
-    // Note: bucket is hardcoded to "images" inside bloom-fs
+    // Note: bucket is hardcoded to "images" inside bloom-fs.
+    // If it throws, the frames it never reported are failed below, so none
+    // is left at 'uploading' (#550).
+    let thrown: string | null = null;
     await uploadImagesFn(imagePaths, metadata, this.uploader, this.store, {
       // Bounded concurrency for Bloom uploads. Each image is 3 round-trips
       // (insert RPC → file upload → update RPC); 4 workers keeps HTTPS
@@ -437,6 +457,9 @@ export class ImageUploader {
       ) => {
         recorded.push({ index, created, error });
       },
+    }).catch((error: unknown) => {
+      thrown = error instanceof Error ? error.message : 'Unknown error';
+      console.error(`[Upload] Scan ${scanId} upload stopped:`, thrown);
     });
 
     // Verify and write status for every recorded entry, bounded at the
@@ -583,6 +606,10 @@ export class ImageUploader {
       }
     );
 
+    if (thrown !== null) {
+      await this.failUnrecorded(imagesToUpload, recorded, result, thrown);
+    }
+
     // Set overall success based on failures
     result.success = result.failed === 0 || result.uploaded > 0;
 
@@ -592,6 +619,36 @@ export class ImageUploader {
     }
 
     return result;
+  }
+
+  /**
+   * After uploadImages threw: set every frame it never reported to 'failed',
+   * so none is left at 'uploading', and report the error once (#550).
+   */
+  private async failUnrecorded(
+    images: { id: string }[],
+    recorded: { index: number }[],
+    result: UploadResult,
+    error: string
+  ): Promise<void> {
+    const reported = new Set(recorded.map((entry) => entry.index));
+    const failedStatus: ImageStatus = 'failed';
+    for (const [index, image] of images.entries()) {
+      if (reported.has(index)) continue;
+      try {
+        await this.prisma.image.update({
+          where: { id: image.id },
+          data: { status: failedStatus },
+        });
+      } catch (writeError) {
+        console.error(
+          `[Upload] Could not write failed status for image ${image.id}:`,
+          writeError
+        );
+      }
+      result.failed++;
+    }
+    result.errors.push(error);
   }
 
   /**
