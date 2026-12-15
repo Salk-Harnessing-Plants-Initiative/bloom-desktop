@@ -25,6 +25,7 @@ import {
 } from './config-store';
 import path from 'path';
 import { catchingStore, catchingUploader } from './upload-catching';
+import { hasSameDayScan, SAME_DAY_SCAN_MESSAGE } from './same-day-scan';
 import os from 'os';
 import type {
   TypedSupabaseClient,
@@ -473,6 +474,12 @@ export class ImageUploader {
       console.error(`[Upload] Scan ${scanId} upload stopped:`, thrown);
     }
 
+    // Bloom answers "already done" (no id, no error) for a frame whose row is
+    // already SUCCESS. That frame is in Bloom, unless this is a second scan of
+    // the plant that day, which Bloom files under the same row (#552).
+    const alreadyDone = recorded.some((e) => !e.error && e.created === null);
+    const sameDay = alreadyDone && (await hasSameDayScan(this.prisma, scan));
+
     // Verify and write status for every recorded entry, bounded at the
     // same nWorkers concurrency as the upload phase (Decision 8) — an
     // unbounded Promise.all here would fan out to the scan's full image
@@ -490,13 +497,13 @@ export class ImageUploader {
         const image = imagesToUpload[entry.index];
 
         try {
-          if (entry.error || entry.created === null) {
+          if (entry.error || (entry.created === null && sameDay)) {
             const errorMsg =
               entry.error instanceof Error
                 ? entry.error.message
                 : entry.error
                   ? JSON.stringify(entry.error, null, 2)
-                  : 'Upload failed (created=null)';
+                  : SAME_DAY_SCAN_MESSAGE;
             console.error(`[Upload] Image ${image.id} FAILED:`, errorMsg);
 
             const failedStatus: ImageStatus = 'failed';
@@ -519,13 +526,17 @@ export class ImageUploader {
             return;
           }
 
-          const outcome = await this.verifyUploadedObjectWithRetry(
-            entry.created
-          );
+          // No id and no error: Bloom already has this frame (#552).
+          const outcome =
+            entry.created === null
+              ? 'present'
+              : await this.verifyUploadedObjectWithRetry(entry.created);
 
           if (outcome === 'present') {
             console.debug(
-              `[Upload] Image ${image.id} verified uploaded (id=${entry.created})`
+              entry.created === null
+                ? `[Upload] Image ${image.id} already in Bloom`
+                : `[Upload] Image ${image.id} verified uploaded (id=${entry.created})`
             );
             const uploadedStatus: ImageStatus = 'uploaded';
             await this.prisma.image.update({
