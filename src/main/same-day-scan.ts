@@ -48,7 +48,9 @@ export interface SameDayScanDbLike {
  * Bloom matches an experiment by name and species, not by the station's id, so two
  * station experiments with the same name and species are one experiment in Bloom.
  * Capture dates are compared in ms, so pilot scans (dates stored as text) match too.
- * A live scan is reported before a deleted one.
+ * A live scan is reported before a deleted one. A deleted scan counts only if some
+ * frame left the station (any status but `pending`): one deleted before it was ever
+ * uploaded can't be the scan Bloom has.
  */
 const SAME_DAY_SCAN_SQL = `
 SELECT s."deleted" AS "deleted"
@@ -62,6 +64,9 @@ WHERE s."id" <> ?
   AND e."species" = mine."species"
   AND ${capturedMsSql()} >= ?
   AND ${capturedMsSql()} < ?
+  AND (s."deleted" = 0 OR EXISTS (
+    SELECT 1 FROM "Image" i
+    WHERE i."scan_id" = s."id" AND i."status" <> 'pending'))
 ORDER BY s."deleted" ASC
 LIMIT 1`;
 

@@ -47,6 +47,8 @@ async function setup() {
       wave_number?: number;
       deleted?: boolean;
       experiment_id?: string;
+      /** One frame per status given. */
+      frames?: string[];
     } = {}
   ) =>
     prisma.scan.create({
@@ -68,6 +70,13 @@ async function setup() {
         wave_number: over.wave_number ?? 1,
         plant_age_days: 7,
         deleted: over.deleted ?? false,
+        images: {
+          create: (over.frames ?? []).map((status, i) => ({
+            frame_number: i + 1,
+            path: `/scans/s/${i + 1}.png`,
+            status,
+          })),
+        },
       },
     });
   const otherExperiment = (species: string) =>
@@ -89,16 +98,40 @@ describe('findSameDayScan (#552)', () => {
     expect(await findSameDayScan(prisma, only)).toBe('none');
   });
 
-  it('counts a scan deleted here, because Bloom still has it', async () => {
+  it('counts a scan deleted here after it was uploaded, because Bloom still has it', async () => {
     const { scan } = await setup();
-    await scan('2026-12-11T09:00:00Z', { deleted: true });
+    await scan('2026-12-11T09:00:00Z', {
+      deleted: true,
+      frames: ['uploaded', 'pending'],
+    });
     const redo = await scan('2026-12-11T09:30:00Z');
     expect(await findSameDayScan(prisma, redo)).toBe('deleted');
   });
 
+  it('counts a deleted scan with a failed frame, which may be in Bloom', async () => {
+    const { scan } = await setup();
+    await scan('2026-12-11T09:00:00Z', {
+      deleted: true,
+      frames: ['failed', 'pending'],
+    });
+    const redo = await scan('2026-12-11T09:30:00Z');
+    expect(await findSameDayScan(prisma, redo)).toBe('deleted');
+  });
+
+  it('ignores a scan deleted before it was ever uploaded: Bloom never had it', async () => {
+    const { scan } = await setup();
+    await scan('2026-12-11T08:00:00Z', {
+      deleted: true,
+      frames: ['pending', 'pending'],
+    });
+    await scan('2026-12-11T08:30:00Z', { deleted: true });
+    const redo = await scan('2026-12-11T09:30:00Z');
+    expect(await findSameDayScan(prisma, redo)).toBe('none');
+  });
+
   it('reports a live scan before a deleted one', async () => {
     const { scan } = await setup();
-    await scan('2026-12-11T08:00:00Z', { deleted: true });
+    await scan('2026-12-11T08:00:00Z', { deleted: true, frames: ['uploaded'] });
     await scan('2026-12-11T09:00:00Z');
     const redo = await scan('2026-12-11T09:30:00Z');
     expect(await findSameDayScan(prisma, redo)).toBe('live');

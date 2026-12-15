@@ -77,7 +77,7 @@ function makeScan(accession: string | null) {
 describe('ImageUploader failures (#550)', () => {
   let statuses: Map<string, ImageStatus>;
   // What the same-day query returns (#552): no rows, one row, or a throw.
-  let sameDayRows: { deleted: number }[] | Error;
+  let sameDayRows: { deleted: boolean }[] | Error;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let prisma: any;
 
@@ -267,7 +267,7 @@ describe('ImageUploader failures (#550)', () => {
 
     it('fails them with the same-day message when another scan of the plant is from the same day', async () => {
       bloomAlreadyHasLastTwo();
-      sameDayRows = [{ deleted: 0 }];
+      sameDayRows = [{ deleted: false }];
       const u = await uploader('Bn9-23');
 
       const result = await u.uploadScan('scan-1');
@@ -285,7 +285,7 @@ describe('ImageUploader failures (#550)', () => {
 
     it('fails them with the "you deleted" message when the same-day scan was deleted here', async () => {
       bloomAlreadyHasLastTwo();
-      sameDayRows = [{ deleted: 1 }];
+      sameDayRows = [{ deleted: true }];
       const u = await uploader('Bn9-23');
 
       const result = await u.uploadScan('scan-1');
@@ -329,7 +329,7 @@ describe('ImageUploader failures (#550)', () => {
           for (let i = 0; i < m.length; i++) opts.result(i, {}, null, null);
         }
       );
-      sameDayRows = [{ deleted: 0 }];
+      sameDayRows = [{ deleted: false }];
       const u = await uploader('Bn9-23');
 
       const result = await u.uploadScan('scan-1');
