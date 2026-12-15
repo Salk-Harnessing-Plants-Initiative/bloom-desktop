@@ -24,6 +24,7 @@ import {
   getScansDir as getConfiguredScansDir,
 } from './config-store';
 import path from 'path';
+import { catchingStore, catchingUploader } from './upload-catching';
 import os from 'os';
 import type {
   TypedSupabaseClient,
@@ -45,6 +46,10 @@ const VERIFICATION_RETRY_DELAY_MS = 500;
 const VERIFICATION_CONCURRENCY = 4;
 
 type VerificationOutcome = 'present' | 'missing' | 'inconclusive';
+
+/** Why a scan saved with no accession isn't sent: Bloom refuses it (#550). */
+export const NO_ACCESSION_MESSAGE =
+  "This scan has no accession. Add the plant's accession, then upload again.";
 
 // Default env path for credentials
 const BLOOM_DIR = path.join(os.homedir(), '.bloom');
@@ -357,6 +362,19 @@ export class ImageUploader {
       };
     }
 
+    // Bloom refuses a frame with no accession: don't send the scan, and leave
+    // its frames as they are, so it stays waiting and can be retried (#550).
+    if (!scan.accession_name?.trim()) {
+      return {
+        success: false,
+        scanId,
+        uploaded: 0,
+        failed: 0,
+        total: 0,
+        errors: [NO_ACCESSION_MESSAGE],
+      };
+    }
+
     // Retry-skip (Decision 9): only attempt images not already
     // 'uploaded'. This tier does NOT re-verify already-'uploaded' images
     // (found unimplementable — no local record of a prior upload's
@@ -412,32 +430,48 @@ export class ImageUploader {
     }> = [];
 
     // Use bloom-fs uploadImages for coordinated storage + database upload
-    // Note: bucket is hardcoded to "images" inside bloom-fs
-    await uploadImagesFn(imagePaths, metadata, this.uploader, this.store, {
-      // Bounded concurrency for Bloom uploads. Each image is 3 round-trips
-      // (insert RPC → file upload → update RPC); 4 workers keeps HTTPS
-      // pipes saturated without overwhelming Bloom's API or the local
-      // network — same rationale as GraviScan's identical constant
-      // (graviscan-upload.ts's UPLOAD_CONCURRENCY). Evaluated against
-      // pilot issue #110 (which used 10 workers) and left as-is — no
-      // evidence current lab upload volume makes this a bottleneck.
-      nWorkers: 4,
-      pngCompression: 9,
-      before: (index: number) => {
-        // Called before each image upload starts
-        console.debug(
-          `[Upload] Uploading image ${index + 1}/${imagesToUpload.length}`
-        );
-      },
-      result: (
-        index: number,
-        _m: unknown,
-        created: number | null,
-        error: unknown
-      ) => {
-        recorded.push({ index, created, error });
-      },
-    });
+    // Note: bucket is hardcoded to "images" inside bloom-fs.
+    // Bloom's calls are wrapped so one frame that throws is reported like any
+    // other failure, not stopping the call while other workers keep going. If
+    // it throws anyway, the frames it never reported are failed below, so none
+    // is left at 'uploading' (#550).
+    let thrown: string | null = null;
+    try {
+      await uploadImagesFn(
+        imagePaths,
+        metadata,
+        catchingUploader(this.uploader),
+        catchingStore(this.store),
+        {
+          // Bounded concurrency for Bloom uploads. Each image is 3 round-trips
+          // (insert RPC → file upload → update RPC); 4 workers keeps HTTPS
+          // pipes saturated without overwhelming Bloom's API or the local
+          // network — same rationale as GraviScan's identical constant
+          // (graviscan-upload.ts's UPLOAD_CONCURRENCY). Evaluated against
+          // pilot issue #110 (which used 10 workers) and left as-is — no
+          // evidence current lab upload volume makes this a bottleneck.
+          nWorkers: 4,
+          pngCompression: 9,
+          before: (index: number) => {
+            // Called before each image upload starts
+            console.debug(
+              `[Upload] Uploading image ${index + 1}/${imagesToUpload.length}`
+            );
+          },
+          result: (
+            index: number,
+            _m: unknown,
+            created: number | null,
+            error: unknown
+          ) => {
+            recorded.push({ index, created, error });
+          },
+        }
+      );
+    } catch (error) {
+      thrown = error instanceof Error ? error.message : 'Unknown error';
+      console.error(`[Upload] Scan ${scanId} upload stopped:`, thrown);
+    }
 
     // Verify and write status for every recorded entry, bounded at the
     // same nWorkers concurrency as the upload phase (Decision 8) — an
@@ -583,6 +617,10 @@ export class ImageUploader {
       }
     );
 
+    if (thrown !== null) {
+      await this.failUnrecorded(imagesToUpload, recorded, result, thrown);
+    }
+
     // Set overall success based on failures
     result.success = result.failed === 0 || result.uploaded > 0;
 
@@ -592,6 +630,36 @@ export class ImageUploader {
     }
 
     return result;
+  }
+
+  /**
+   * After uploadImages threw: set every frame it never reported to 'failed',
+   * so none is left at 'uploading', and report the error once (#550).
+   */
+  private async failUnrecorded(
+    images: { id: string }[],
+    recorded: { index: number }[],
+    result: UploadResult,
+    error: string
+  ): Promise<void> {
+    const reported = new Set(recorded.map((entry) => entry.index));
+    const failedStatus: ImageStatus = 'failed';
+    for (const [index, image] of images.entries()) {
+      if (reported.has(index)) continue;
+      try {
+        await this.prisma.image.update({
+          where: { id: image.id },
+          data: { status: failedStatus },
+        });
+      } catch (writeError) {
+        console.error(
+          `[Upload] Could not write failed status for image ${image.id}:`,
+          writeError
+        );
+      }
+      result.failed++;
+    }
+    result.errors.push(error);
   }
 
   /**

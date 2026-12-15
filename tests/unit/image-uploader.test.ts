@@ -720,6 +720,7 @@ describe('image-uploader (add-browse-scans Phase 5)', () => {
       const mockScan2: MockScan = {
         id: 'scan-456',
         plant_id: 'PLANT-002',
+        accession_name: 'ACC-002',
         images: [
           {
             id: 'img-4',
@@ -1165,9 +1166,10 @@ describe('image-uploader (add-browse-scans Phase 5)', () => {
         const passedUploader = uploadImagesCall[2];
         const passedStore = uploadImagesCall[3];
 
-        // Should be the mock instances
-        expect(passedUploader).toBe(mockUploader);
-        expect(passedStore).toBe(mockStore);
+        // Wrappers around the mock instances, so a throw is reported as a
+        // frame's error (#550); everything else comes from the instances
+        expect(Object.getPrototypeOf(passedUploader)).toBe(mockUploader);
+        expect(Object.getPrototypeOf(passedStore)).toBe(mockStore);
       });
 
       it('should fetch scan with experiment, phenotyper, and scientist relations', async () => {

@@ -248,7 +248,13 @@ test.describe('Experiments Management', () => {
       data: { name: 'Dr. Create Test', email: 'create@example.com' },
     });
     const accession = await prisma.accessions.create({
-      data: { name: 'Create Test Accession' },
+      data: {
+        name: 'Create Test Accession',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
+      },
     });
 
     // Navigate to Experiments page
@@ -274,7 +280,13 @@ test.describe('Experiments Management', () => {
   test('should prevent submission when scientist is not selected', async () => {
     // Create an accession (but no scientist selected)
     const accession = await prisma.accessions.create({
-      data: { name: 'Accession For Validation' },
+      data: {
+        name: 'Accession For Validation',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
+      },
     });
 
     // Also create a scientist so the dropdown has options
@@ -307,7 +319,13 @@ test.describe('Experiments Management', () => {
 
     // Also create an accession so the dropdown has options
     await prisma.accessions.create({
-      data: { name: 'Available Accession' },
+      data: {
+        name: 'Available Accession',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
+      },
     });
 
     // Navigate to Experiments page
@@ -334,7 +352,13 @@ test.describe('Experiments Management', () => {
     });
 
     const accession = await prisma.accessions.create({
-      data: { name: 'Test Accession File' },
+      data: {
+        name: 'Test Accession File',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
+      },
     });
 
     // Navigate to Experiments page
@@ -407,7 +431,13 @@ test.describe('Experiments Management', () => {
       data: { name: 'Dr. Loading Test', email: 'loading@example.com' },
     });
     const accession = await prisma.accessions.create({
-      data: { name: 'Loading Test Accession' },
+      data: {
+        name: 'Loading Test Accession',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
+      },
     });
 
     // Navigate to Experiments page
@@ -442,7 +472,13 @@ test.describe('Attach Accession to Existing Experiment', () => {
     });
 
     const accession = await prisma.accessions.create({
-      data: { name: 'New Accession File' },
+      data: {
+        name: 'New Accession File',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
+      },
     });
 
     // Navigate to Experiments page
@@ -523,7 +559,13 @@ test.describe('Attach Accession to Existing Experiment', () => {
   test('should show accession dropdown with name and id', async () => {
     // Create accessions
     const accession = await prisma.accessions.create({
-      data: { name: 'Test Accession' },
+      data: {
+        name: 'Test Accession',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
+      },
     });
 
     // Navigate to Experiments page

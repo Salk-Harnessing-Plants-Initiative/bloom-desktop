@@ -17,11 +17,19 @@ import { scanListWhere } from './scan-filters';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { PaginatedScanSummariesResponse } from '../types/database';
 import { ImageUploader, UploadResult } from './image-uploader';
+import {
+  scanUploadResponse,
+  batchUploadResponse,
+} from './scan-upload-response';
 import { resolveScanPath } from './scan-protocol';
 import { getScansDir } from './config-store';
 import * as fs from 'fs';
 import * as path from 'path';
 import { experimentCreateNameError } from './graviscan-experiment-name-guard';
+import {
+  createdAccessionId,
+  emptyAccessionError,
+} from './experiment-accession-rule';
 
 /** Largest page of full scans (with image rows) db:scans:list returns. */
 const MAX_PAGE_SIZE = 100;
@@ -1695,6 +1703,12 @@ export function registerDatabaseHandlers(deps: {
       try {
         const nameError = experimentCreateNameError(data);
         if (nameError) return { success: false, error: nameError };
+        const accessionError = await emptyAccessionError(
+          db,
+          data.experiment_type,
+          createdAccessionId(data as Parameters<typeof createdAccessionId>[0])
+        );
+        if (accessionError) return { success: false, error: accessionError };
         const experiment = await db.experiment.create({ data });
         logDatabaseOperation(
           'CREATE',
@@ -1785,6 +1799,16 @@ export function registerDatabaseHandlers(deps: {
       accessionId: string
     ): Promise<DatabaseResponse> => {
       try {
+        const current = await db.experiment.findUnique({
+          where: { id: experimentId },
+          select: { experiment_type: true },
+        });
+        const accessionError = await emptyAccessionError(
+          db,
+          current?.experiment_type,
+          accessionId
+        );
+        if (accessionError) return { success: false, error: accessionError };
         const experiment = await db.experiment.update({
           where: { id: experimentId },
           data: { accession_id: accessionId },
@@ -1918,30 +1942,6 @@ export function registerDatabaseHandlers(deps: {
       };
     }
   });
-
-  ipcMain.handle(
-    'db:accessions:create',
-    async (
-      _event,
-      data: Prisma.AccessionsCreateInput
-    ): Promise<DatabaseResponse> => {
-      try {
-        const accession = await db.accessions.create({ data });
-        logDatabaseOperation(
-          'CREATE',
-          'Accession',
-          `id=${accession.id} name="${accession.name}"`
-        );
-        return { success: true, data: accession };
-      } catch (error) {
-        console.error('[DB] Failed to create accession:', error);
-        return {
-          success: false,
-          error: error instanceof Error ? error.message : 'Unknown error',
-        };
-      }
-    }
-  );
 
   ipcMain.handle(
     'db:accessions:createWithMappings',
@@ -2533,7 +2533,7 @@ export function registerDatabaseHandlers(deps: {
           'Scan',
           `id=${scanId} uploaded ${result.uploaded}/${result.total} images`
         );
-        return { success: true, data: result };
+        return scanUploadResponse(result);
       } catch (error) {
         console.error('[DB] Failed to upload scan:', error);
         return {
@@ -2565,7 +2565,7 @@ export function registerDatabaseHandlers(deps: {
           'Scan',
           `batch upload: ${scanIds.length} scans, ${totalUploaded}/${totalImages} images`
         );
-        return { success: true, data: results };
+        return batchUploadResponse(results);
       } catch (error) {
         console.error('[DB] Failed to batch upload scans:', error);
         return {
