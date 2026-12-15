@@ -25,6 +25,7 @@ import {
 } from './config-store';
 import path from 'path';
 import { catchingStore, catchingUploader } from './upload-catching';
+import { findSameDayScan, sameDayFailureMessage } from './same-day-scan';
 import os from 'os';
 import type {
   TypedSupabaseClient,
@@ -473,6 +474,15 @@ export class ImageUploader {
       console.error(`[Upload] Scan ${scanId} upload stopped:`, thrown);
     }
 
+    // Bloom answers "already done" (no id, no error) for a frame whose row is
+    // already SUCCESS. That frame is in Bloom, unless this is a second scan of
+    // the plant that day, which Bloom files under the same row (#552).
+    const isAlreadyDone = (e: { created: number | null; error: unknown }) =>
+      !e.error && e.created === null;
+    const sameDayFailure = recorded.some(isAlreadyDone)
+      ? sameDayFailureMessage(await findSameDayScan(this.prisma, scan))
+      : null;
+
     // Verify and write status for every recorded entry, bounded at the
     // same nWorkers concurrency as the upload phase (Decision 8) — an
     // unbounded Promise.all here would fan out to the scan's full image
@@ -490,13 +500,14 @@ export class ImageUploader {
         const image = imagesToUpload[entry.index];
 
         try {
-          if (entry.error || entry.created === null) {
+          const alreadyDone = isAlreadyDone(entry);
+          if (entry.error || (alreadyDone && sameDayFailure)) {
             const errorMsg =
               entry.error instanceof Error
                 ? entry.error.message
                 : entry.error
                   ? JSON.stringify(entry.error, null, 2)
-                  : 'Upload failed (created=null)';
+                  : (sameDayFailure as string);
             console.error(`[Upload] Image ${image.id} FAILED:`, errorMsg);
 
             const failedStatus: ImageStatus = 'failed';
@@ -519,14 +530,20 @@ export class ImageUploader {
             return;
           }
 
-          const outcome = await this.verifyUploadedObjectWithRetry(
-            entry.created
-          );
+          // No id and no error: Bloom already has this frame (#552).
+          const outcome =
+            entry.created === null
+              ? 'present'
+              : await this.verifyUploadedObjectWithRetry(entry.created);
 
           if (outcome === 'present') {
-            console.debug(
-              `[Upload] Image ${image.id} verified uploaded (id=${entry.created})`
-            );
+            if (entry.created === null) {
+              console.info(`[Upload] Image ${image.id} already in Bloom`);
+            } else {
+              console.debug(
+                `[Upload] Image ${image.id} verified uploaded (id=${entry.created})`
+              );
+            }
             const uploadedStatus: ImageStatus = 'uploaded';
             await this.prisma.image.update({
               where: { id: image.id },
@@ -586,9 +603,8 @@ export class ImageUploader {
           // Write a terminal status even on an unexpected exception (e.g. a
           // throw from the Supabase client that escapes the {data,error}
           // tuple pattern verifyUploadedObject branches on) — otherwise the
-          // image is left at 'uploading' forever, and the next retry's
-          // status !== 'uploaded' filter would re-upload it, reintroducing
-          // the duplicate-remote-row risk this tier exists to close. Wrapped
+          // image is left at 'uploading', and Upload all skips it until the
+          // next start-up resets it to 'failed'. Wrapped
           // in its own try/catch so a second DB failure here doesn't escape
           // and abort the rest of this concurrentMap pass.
           try {

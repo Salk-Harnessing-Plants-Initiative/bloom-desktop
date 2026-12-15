@@ -1,8 +1,8 @@
 /**
- * resetStuckUploads: on start-up, frames left at 'uploading' are set to 'failed'
- * so they can be retried, but only for scans with no accession (#550). Frames of
- * other scans may already be in Bloom, so they are left alone. Runs on a copy of
- * the migrated template database.
+ * resetStuckUploads: on start-up, every frame left at 'uploading' is set to
+ * 'failed' so it can be retried (#550, #552). A retry is safe: Bloom reuses a
+ * frame's row, and a frame it already has comes back as uploaded. Runs on a copy
+ * of the migrated template database.
  */
 import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
 import fs from 'fs';
@@ -68,7 +68,7 @@ const statusesOf = async (scanId: string) =>
     })
   ).map((i) => i.status);
 
-describe('resetStuckUploads (#550)', () => {
+describe('resetStuckUploads (#550, #552)', () => {
   beforeEach(async () => {
     await prisma.image.updateMany({ data: { status: 'uploaded' } });
   });
@@ -89,14 +89,29 @@ describe('resetStuckUploads (#550)', () => {
     log.mockRestore();
   });
 
-  it('leaves frames of a scan with an accession at uploading, as they may already be in Bloom', async () => {
-    const scan = await scanWith('Col-0', ['uploading', 'uploaded']);
+  it('also resets frames of a scan with an accession (#552)', async () => {
+    const scan = await scanWith('Col-0', ['uploading', 'uploaded', 'pending']);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    const count = await resetStuckUploads(prisma);
+
+    expect(count).toBe(1);
+    expect(await statusesOf(scan.id)).toEqual([
+      'failed',
+      'uploaded',
+      'pending',
+    ]);
+    log.mockRestore();
+  });
+
+  it('changes nothing and logs nothing when no frame is stuck', async () => {
+    const scan = await scanWith('Col-0', ['pending', 'uploaded']);
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
 
     const count = await resetStuckUploads(prisma);
 
     expect(count).toBe(0);
-    expect(await statusesOf(scan.id)).toEqual(['uploading', 'uploaded']);
+    expect(await statusesOf(scan.id)).toEqual(['pending', 'uploaded']);
     expect(log).not.toHaveBeenCalled();
     log.mockRestore();
   });

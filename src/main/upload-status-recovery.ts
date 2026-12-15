@@ -1,41 +1,32 @@
 /**
- * Start-up recovery for CylinderScan frames left at 'uploading' (#550).
+ * Start-up recovery for CylinderScan frames left at 'uploading' (#550, #552).
  *
  * No upload runs before the app has started, so a frame still at 'uploading'
  * means an earlier run stopped part-way. Left alone it is never retried:
  * Upload all only offers 'pending' and 'failed' frames.
  *
- * Only frames of scans with no accession are reset. Bloom refused those before
- * storing anything, so sending them again is safe. A frame of any other scan may
- * already be in Bloom (the app quit mid-upload), and sending it again would store
- * it twice, so it is left for a person to check.
+ * Every such frame is set to 'failed'. Sending it again is safe: Bloom reuses the
+ * frame's existing row, and a frame Bloom already finished comes back as
+ * "already done", which the uploader marks 'uploaded'.
  */
 import type { ImageStatus } from '../types/database';
-
-export interface StuckUploadsWhere {
-  status: ImageStatus;
-  scan: { OR: { accession_name: string | null }[] };
-}
 
 export interface StuckUploadsDbLike {
   image: {
     updateMany(args: {
-      where: StuckUploadsWhere;
+      where: { status: ImageStatus };
       data: { status: ImageStatus };
     }): Promise<{ count: number }>;
   };
 }
 
-/** Set frames at 'uploading' of scans with no accession to 'failed'. Returns how many changed. */
+/** Set every frame at 'uploading' to 'failed'. Returns how many changed. */
 export async function resetStuckUploads(
   db: StuckUploadsDbLike
 ): Promise<number> {
   try {
     const { count } = await db.image.updateMany({
-      where: {
-        status: 'uploading',
-        scan: { OR: [{ accession_name: null }, { accession_name: '' }] },
-      },
+      where: { status: 'uploading' },
       data: { status: 'failed' },
     });
     if (count > 0) {
