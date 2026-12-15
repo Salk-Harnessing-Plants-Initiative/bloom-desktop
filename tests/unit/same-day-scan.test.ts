@@ -10,8 +10,11 @@ import * as path from 'path';
 import { PrismaClient } from '@prisma/client';
 import { TEMPLATE_DB_ABSOLUTE_PATH } from './global-setup';
 import {
-  hasSameDayScan,
+  DELETED_SAME_DAY_SCAN_MESSAGE,
+  SAME_DAY_CHECK_FAILED_MESSAGE,
   SAME_DAY_SCAN_MESSAGE,
+  findSameDayScan,
+  sameDayFailureMessage,
 } from '../../src/main/same-day-scan';
 
 const privateDbPath =
@@ -30,19 +33,25 @@ afterAll(async () => {
 let n = 0;
 async function setup() {
   n += 1;
+  const name = `Canola ${n}`;
   const experiment = await prisma.experiment.create({
-    data: { name: `Canola ${n}`, species: 'Canola' },
+    data: { name, species: 'Canola' },
   });
   const phenotyper = await prisma.phenotyper.create({
     data: { name: 'P', email: `p-${n}@x` },
   });
   const scan = (
     capture: string,
-    over: { plant_id?: string; wave_number?: number; deleted?: boolean } = {}
+    over: {
+      plant_id?: string;
+      wave_number?: number;
+      deleted?: boolean;
+      experiment_id?: string;
+    } = {}
   ) =>
     prisma.scan.create({
       data: {
-        experiment_id: experiment.id,
+        experiment_id: over.experiment_id ?? experiment.id,
         phenotyper_id: phenotyper.id,
         scanner_name: 'SlowScanner',
         plant_id: over.plant_id ?? 'Bn9-23',
@@ -61,61 +70,112 @@ async function setup() {
         deleted: over.deleted ?? false,
       },
     });
-  return { scan };
+  const otherExperiment = (species: string) =>
+    prisma.experiment.create({ data: { name, species } });
+  return { scan, otherExperiment };
 }
 
-describe('hasSameDayScan (#552)', () => {
+describe('findSameDayScan (#552)', () => {
   it('finds another scan of the same plant, experiment and wave on the same UTC day', async () => {
     const { scan } = await setup();
     await scan('2026-12-11T09:00:00Z');
     const redo = await scan('2026-12-11T09:30:00Z');
-    expect(await hasSameDayScan(prisma, redo)).toBe(true);
+    expect(await findSameDayScan(prisma, redo)).toBe('live');
   });
 
   it('does not count the scan itself', async () => {
     const { scan } = await setup();
     const only = await scan('2026-12-11T09:00:00Z');
-    expect(await hasSameDayScan(prisma, only)).toBe(false);
+    expect(await findSameDayScan(prisma, only)).toBe('none');
   });
 
-  it('ignores a deleted scan, another UTC day, another wave or another plant', async () => {
+  it('counts a scan deleted here, because Bloom still has it', async () => {
     const { scan } = await setup();
     await scan('2026-12-11T09:00:00Z', { deleted: true });
+    const redo = await scan('2026-12-11T09:30:00Z');
+    expect(await findSameDayScan(prisma, redo)).toBe('deleted');
+  });
+
+  it('reports a live scan before a deleted one', async () => {
+    const { scan } = await setup();
+    await scan('2026-12-11T08:00:00Z', { deleted: true });
+    await scan('2026-12-11T09:00:00Z');
+    const redo = await scan('2026-12-11T09:30:00Z');
+    expect(await findSameDayScan(prisma, redo)).toBe('live');
+  });
+
+  it('ignores another UTC day, another wave or another plant', async () => {
+    const { scan } = await setup();
     await scan('2026-12-10T23:59:59Z');
     await scan('2026-12-12T00:00:00Z');
     await scan('2026-12-11T09:00:00Z', { wave_number: 2 });
     await scan('2026-12-11T09:00:00Z', { plant_id: 'Bn9-24' });
     const target = await scan('2026-12-11T12:00:00Z');
-    expect(await hasSameDayScan(prisma, target)).toBe(false);
+    expect(await findSameDayScan(prisma, target)).toBe('none');
   });
 
   it('counts the UTC day, as Bloom does: 23:30 and 00:30 UTC are different days', async () => {
     const { scan } = await setup();
     await scan('2026-12-11T23:30:00Z');
     const next = await scan('2026-12-12T00:30:00Z');
-    expect(await hasSameDayScan(prisma, next)).toBe(false);
+    expect(await findSameDayScan(prisma, next)).toBe('none');
   });
 
-  it('says yes when the database check fails, so a frame is never wrongly marked uploaded', async () => {
+  it('matches the experiment by name and species, as Bloom does', async () => {
+    const { scan, otherExperiment } = await setup();
+    const sameInBloom = await otherExperiment('Canola');
+    await scan('2026-12-11T09:00:00Z', { experiment_id: sameInBloom.id });
+    const redo = await scan('2026-12-11T09:30:00Z');
+    expect(await findSameDayScan(prisma, redo)).toBe('live');
+  });
+
+  it('ignores an experiment with the same name but another species', async () => {
+    const { scan, otherExperiment } = await setup();
+    const otherSpecies = await otherExperiment('Arabidopsis');
+    await scan('2026-12-11T09:00:00Z', { experiment_id: otherSpecies.id });
+    const redo = await scan('2026-12-11T09:30:00Z');
+    expect(await findSameDayScan(prisma, redo)).toBe('none');
+  });
+
+  it('finds a pilot scan whose capture date is stored as text', async () => {
+    const { scan } = await setup();
+    const pilot = await scan('2026-12-11T09:00:00Z');
+    await prisma.$executeRawUnsafe(
+      'UPDATE "Scan" SET "capture_date" = ? WHERE "id" = ?',
+      '2026-12-11 09:00:00',
+      pilot.id
+    );
+    const redo = await scan('2026-12-11T09:30:00Z');
+    expect(await findSameDayScan(prisma, redo)).toBe('live');
+  });
+
+  it("answers 'unknown' when the database check fails, and logs it", async () => {
     const db = {
-      scan: { findFirst: vi.fn().mockRejectedValue(new Error('locked')) },
+      $queryRawUnsafe: vi.fn().mockRejectedValue(new Error('locked')),
     };
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const result = await hasSameDayScan(db, {
+    const result = await findSameDayScan(db, {
       id: 's',
       plant_id: 'p',
       experiment_id: 'e',
       wave_number: 1,
       capture_date: new Date('2026-12-11T09:00:00Z'),
     });
-    expect(result).toBe(true);
+    expect(result).toBe('unknown');
     expect(err).toHaveBeenCalled();
     err.mockRestore();
   });
+});
 
-  it('has a message users can act on', () => {
-    expect(SAME_DAY_SCAN_MESSAGE).toBe(
-      "Bloom already has a scan of this plant from the same day, so this scan's frames weren't stored."
+describe('sameDayFailureMessage (#552)', () => {
+  it('keeps the frame failed with a reason unless there is no other scan', () => {
+    expect(sameDayFailureMessage('none')).toBeNull();
+    expect(sameDayFailureMessage('live')).toBe(SAME_DAY_SCAN_MESSAGE);
+    expect(sameDayFailureMessage('deleted')).toBe(
+      DELETED_SAME_DAY_SCAN_MESSAGE
+    );
+    expect(sameDayFailureMessage('unknown')).toBe(
+      SAME_DAY_CHECK_FAILED_MESSAGE
     );
   });
 });

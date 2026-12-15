@@ -35,7 +35,11 @@ import {
   ImageUploader,
   NO_ACCESSION_MESSAGE,
 } from '../../src/main/image-uploader';
-import { SAME_DAY_SCAN_MESSAGE } from '../../src/main/same-day-scan';
+import {
+  DELETED_SAME_DAY_SCAN_MESSAGE,
+  SAME_DAY_CHECK_FAILED_MESSAGE,
+  SAME_DAY_SCAN_MESSAGE,
+} from '../../src/main/same-day-scan';
 
 type ResultFn = (
   index: number,
@@ -72,7 +76,8 @@ function makeScan(accession: string | null) {
 
 describe('ImageUploader failures (#550)', () => {
   let statuses: Map<string, ImageStatus>;
-  let sameDayScan: { id: string } | null;
+  // What the same-day query returns (#552): no rows, one row, or a throw.
+  let sameDayRows: { deleted: number }[] | Error;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let prisma: any;
 
@@ -82,9 +87,11 @@ describe('ImageUploader failures (#550)', () => {
     prisma = {
       scan: {
         findUnique: vi.fn().mockResolvedValue(scan),
-        // Another scan of the plant from the same day (#552)
-        findFirst: vi.fn(async () => sameDayScan),
       },
+      $queryRawUnsafe: vi.fn(async () => {
+        if (sameDayRows instanceof Error) throw sameDayRows;
+        return sameDayRows;
+      }),
       image: {
         update: vi.fn(
           async (args: {
@@ -104,7 +111,7 @@ describe('ImageUploader failures (#550)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    sameDayScan = null;
+    sameDayRows = [];
     (loadEnvConfig as Mock).mockReturnValue({
       scans_dir: '/scans',
       bloom_api_url: 'https://bloom.example',
@@ -260,7 +267,7 @@ describe('ImageUploader failures (#550)', () => {
 
     it('fails them with the same-day message when another scan of the plant is from the same day', async () => {
       bloomAlreadyHasLastTwo();
-      sameDayScan = { id: 'scan-0' };
+      sameDayRows = [{ deleted: 0 }];
       const u = await uploader('Bn9-23');
 
       const result = await u.uploadScan('scan-1');
@@ -276,6 +283,40 @@ describe('ImageUploader failures (#550)', () => {
       ]);
     });
 
+    it('fails them with the "you deleted" message when the same-day scan was deleted here', async () => {
+      bloomAlreadyHasLastTwo();
+      sameDayRows = [{ deleted: 1 }];
+      const u = await uploader('Bn9-23');
+
+      const result = await u.uploadScan('scan-1');
+
+      expect(statuses.get('img-3')).toBe('failed');
+      expect(statuses.get('img-4')).toBe('failed');
+      expect(result.errors).toEqual([
+        `Image img-3: ${DELETED_SAME_DAY_SCAN_MESSAGE}`,
+        `Image img-4: ${DELETED_SAME_DAY_SCAN_MESSAGE}`,
+      ]);
+    });
+
+    it('fails them with the "couldn\'t check" message when the same-day check fails', async () => {
+      bloomAlreadyHasLastTwo();
+      sameDayRows = new Error('database is locked');
+      const err = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => undefined);
+      const u = await uploader('Bn9-23');
+
+      const result = await u.uploadScan('scan-1');
+
+      expect(statuses.get('img-1')).toBe('uploaded');
+      expect(statuses.get('img-3')).toBe('failed');
+      expect(result.errors).toEqual([
+        `Image img-3: ${SAME_DAY_CHECK_FAILED_MESSAGE}`,
+        `Image img-4: ${SAME_DAY_CHECK_FAILED_MESSAGE}`,
+      ]);
+      err.mockRestore();
+    });
+
     it('reports the scan as failed when Bloom kept another same-day scan for every frame', async () => {
       (uploadImages as Mock).mockImplementation(
         async (
@@ -288,7 +329,7 @@ describe('ImageUploader failures (#550)', () => {
           for (let i = 0; i < m.length; i++) opts.result(i, {}, null, null);
         }
       );
-      sameDayScan = { id: 'scan-0' };
+      sameDayRows = [{ deleted: 0 }];
       const u = await uploader('Bn9-23');
 
       const result = await u.uploadScan('scan-1');
@@ -314,7 +355,7 @@ describe('ImageUploader failures (#550)', () => {
 
       await u.uploadScan('scan-1');
 
-      expect(prisma.scan.findFirst).not.toHaveBeenCalled();
+      expect(prisma.$queryRawUnsafe).not.toHaveBeenCalled();
     });
 
     it("still fails a frame with no id when there's an error", async () => {
