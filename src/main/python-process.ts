@@ -192,12 +192,17 @@ export class PythonProcess extends EventEmitter {
           const stderrStream = this.process?.stderr;
           const orphaned = [...this.pendingRequests.keys()];
           this.process = null;
-          afterStreamEnds(stderrStream, () =>
-            this.rejectAllPending(
-              new Error(this.stderr.exitMessage(code)),
-              orphaned
-            )
-          );
+
+          // Exiting before "ready" fails start-up now, not when the startup
+          // timer runs out, and says why (#538). After "ready" these are no-ops.
+          clearTimeout(timeoutId);
+          this.removeListener('status', readyHandler);
+
+          afterStreamEnds(stderrStream, () => {
+            const exitError = new Error(this.stderr.exitMessage(code));
+            this.rejectAllPending(exitError, orphaned);
+            reject(exitError);
+          });
           this.emit('exit', code);
         });
 
