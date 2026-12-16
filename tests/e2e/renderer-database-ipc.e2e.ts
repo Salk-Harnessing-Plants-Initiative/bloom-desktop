@@ -2309,7 +2309,8 @@ test.describe('Renderer Database IPC - Scans Delete (Soft Delete)', () => {
           scan_id: scan.id,
           frame_number: 2,
           path: '/test/scans/delete/PLANT-WITH-IMAGES/frame_002.png',
-          status: 'uploaded',
+          // Not 'uploaded': a scan already in Bloom can't be deleted (#555).
+          status: 'failed',
         },
         {
           scan_id: scan.id,
@@ -2338,7 +2339,7 @@ test.describe('Renderer Database IPC - Scans Delete (Soft Delete)', () => {
     // Verify image statuses are preserved
     const statuses = images.map((img) => img.status);
     expect(statuses).toContain('pending');
-    expect(statuses).toContain('uploaded');
+    expect(statuses).toContain('failed');
   });
 
   test('should exclude deleted scans from paginated list results', async () => {
