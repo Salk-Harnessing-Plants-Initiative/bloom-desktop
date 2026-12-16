@@ -11,6 +11,7 @@ import path from 'path';
 import fs from 'fs';
 import { createRequire } from 'module';
 import { ensureSymlinkOrCopy } from './fs-symlink-or-copy';
+import { existingDatabaseFromUrl } from './database-url';
 
 /**
  * Load Prisma Client from the correct location based on environment.
@@ -128,7 +129,7 @@ let prisma: InstanceType<typeof PrismaClientType> | null = null;
  *
  * Priority:
  * 1. Custom path (for testing)
- * 2. BLOOM_DATABASE_URL environment variable
+ * 2. BLOOM_DATABASE_URL environment variable, which must name an existing file
  * 3. NODE_ENV-based defaults (dev: ~/.bloom/dev.db, prod: ~/.bloom/data/bloom.db)
  *
  * @param customPath - Optional custom database path
@@ -141,50 +142,13 @@ export function getDatabasePath(customPath?: string): string {
   }
 
   if (process.env.BLOOM_DATABASE_URL) {
-    const envUrl = process.env.BLOOM_DATABASE_URL;
-
-    // Check for relative path format: file:./path or file:../path
-    const relativeMatch = envUrl.match(/^file:(\.\.?\/.*)$/);
-    if (relativeMatch) {
-      const relativePath = relativeMatch[1];
-      const resolvedPath = path.resolve(app.getAppPath(), relativePath);
-      console.log(
-        '[Database] Using BLOOM_DATABASE_URL (relative):',
-        relativePath,
-        '->',
-        resolvedPath
-      );
-      return resolvedPath;
-    }
-
-    // Properly parse file:// URLs
-    try {
-      const url = new URL(envUrl);
-      if (url.protocol !== 'file:') {
-        throw new Error(
-          `BLOOM_DATABASE_URL must use file: protocol, got: ${url.protocol}`
-        );
-      }
-      let dbPath = decodeURIComponent(url.pathname);
-      // On Windows, file: URLs produce paths like "/C:/path"
-      if (
-        process.platform === 'win32' &&
-        dbPath.startsWith('/') &&
-        dbPath[2] === ':'
-      ) {
-        dbPath = dbPath.slice(1);
-      }
-      console.log('[Database] Using BLOOM_DATABASE_URL:', dbPath);
-      return dbPath;
-    } catch {
-      // Fallback for legacy format
-      const dbPath = process.env.BLOOM_DATABASE_URL.replace(/^file:\/?\/?/, '');
-      console.log(
-        '[Database] Using BLOOM_DATABASE_URL (legacy format):',
-        dbPath
-      );
-      return dbPath;
-    }
+    // Must name an existing file: never create an empty database at a wrong path (#532).
+    const dbPath = existingDatabaseFromUrl(
+      process.env.BLOOM_DATABASE_URL,
+      app.getAppPath()
+    );
+    console.log('[Database] Using BLOOM_DATABASE_URL:', dbPath);
+    return dbPath;
   }
 
   // NODE_ENV-based defaults
