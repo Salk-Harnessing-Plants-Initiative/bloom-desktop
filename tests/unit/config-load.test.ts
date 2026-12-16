@@ -66,6 +66,13 @@ describe('getRendererConfig (#532)', () => {
   it('reports a load error naming the path when .env cannot be read, and writes nothing', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const envPath = unreadableEnv();
+    // loadEnvConfig's only write is the legacy config.json migration, which saves over
+    // .env and deletes config.json. Give it something to migrate, so calling it fails here.
+    const legacyConfigPath = path.join(path.dirname(envPath), 'config.json');
+    fs.writeFileSync(
+      legacyConfigPath,
+      JSON.stringify({ scanner_name: 'Legacy' })
+    );
     const before = fs.readdirSync(path.dirname(envPath));
 
     const result = getRendererConfig(envPath);
@@ -78,6 +85,7 @@ describe('getRendererConfig (#532)', () => {
     expect(result.config.scanner_mode).toBe('cylinderscan');
     expect(fs.readdirSync(path.dirname(envPath))).toEqual(before);
     expect(fs.statSync(envPath).isDirectory()).toBe(true);
+    expect(fs.existsSync(legacyConfigPath)).toBe(true);
   });
 });
 
