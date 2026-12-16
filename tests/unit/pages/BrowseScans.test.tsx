@@ -13,6 +13,7 @@ import {
 import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router-dom';
 import { BrowseScans } from '../../../src/renderer/BrowseScans';
+import { SCAN_IN_BLOOM_DELETE_MESSAGE } from '../../../src/utils/scan-in-bloom';
 
 const baseScan = {
   id: 'scan-1',
@@ -114,6 +115,46 @@ describe('BrowseScans delete flow', () => {
       expect(label?.className).toContain('group-hover:opacity-100');
       expect(button).not.toHaveAttribute('title');
     }
+  });
+
+  it('disables Delete for a scan that is already in Bloom, and says why (#555)', async () => {
+    mockList.mockResolvedValue(
+      makeListResponse([
+        {
+          ...baseScan,
+          images: [
+            { id: 'img-1', status: 'uploaded', path: 'a.jpg', frame_number: 0 },
+            { id: 'img-2', status: 'pending', path: 'b.jpg', frame_number: 1 },
+          ],
+        },
+      ])
+    );
+    renderPage();
+    const del = await screen.findByRole('button', { name: 'Delete scan' });
+
+    expect(del).toBeDisabled();
+    const label = del.parentElement?.querySelector('[role="tooltip"]');
+    expect(label).toHaveTextContent(SCAN_IN_BLOOM_DELETE_MESSAGE);
+  });
+
+  it('keeps Delete enabled for a scan whose frames are only pending or failed (#555)', async () => {
+    mockList.mockResolvedValue(
+      makeListResponse([
+        {
+          ...baseScan,
+          images: [
+            { id: 'img-1', status: 'failed', path: 'a.jpg', frame_number: 0 },
+            { id: 'img-2', status: 'pending', path: 'b.jpg', frame_number: 1 },
+          ],
+        },
+      ])
+    );
+    renderPage();
+    const del = await screen.findByRole('button', { name: 'Delete scan' });
+
+    expect(del).not.toBeDisabled();
+    const label = del.parentElement?.querySelector('[role="tooltip"]');
+    expect(label).toHaveTextContent('Delete scan');
   });
 
   it('sets the Delete button apart from View and Upload, behind a divider', async () => {

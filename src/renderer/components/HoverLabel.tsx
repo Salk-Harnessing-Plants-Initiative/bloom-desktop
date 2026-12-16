@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 interface HoverLabelProps {
   /** Shown above the button on hover or keyboard focus, e.g. "Upload to Bloom". */
   label: string;
+  /** Wrap the label at a fixed width, for a sentence rather than a few words. */
+  wrap?: boolean;
   children: ReactNode;
 }
 
@@ -11,14 +13,14 @@ interface HoverLabelProps {
  * The browser's own `title` tooltip waits about a second, so icons like Upload went
  * unrecognised. The button itself keeps an `aria-label` for screen readers.
  */
-export function HoverLabel({ label, children }: HoverLabelProps) {
+export function HoverLabel({ label, wrap, children }: HoverLabelProps) {
   return (
     <span className="group relative inline-flex">
       {children}
       <span
         role="tooltip"
         aria-hidden="true"
-        className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-1 -translate-x-1/2 whitespace-nowrap rounded bg-gray-800 px-2 py-1 text-xs font-medium text-white opacity-0 shadow transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+        className={`pointer-events-none absolute bottom-full left-1/2 z-20 mb-1 -translate-x-1/2 ${wrap ? 'w-64 whitespace-normal text-left' : 'whitespace-nowrap'} rounded bg-gray-800 px-2 py-1 text-xs font-medium text-white opacity-0 shadow transition-opacity group-hover:opacity-100 group-focus-within:opacity-100`}
       >
         {label}
       </span>

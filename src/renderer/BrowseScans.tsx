@@ -12,6 +12,10 @@ import { HoverLabel } from './components/HoverLabel';
 import { LazyThumbnail } from './components/LazyThumbnail';
 import { UploadAllBar } from './components/UploadAllBar';
 import { countUploadStatuses } from '../utils/upload-status';
+import {
+  isScanInBloom,
+  SCAN_IN_BLOOM_DELETE_MESSAGE,
+} from '../utils/scan-in-bloom';
 import { pathToFileUrl } from '../utils/file-url';
 import { isAbsolutePath } from '../utils/scan-path';
 import { useBloomConnected } from './hooks/useBloomConnected';
@@ -561,6 +565,7 @@ export function BrowseScans() {
             <tbody className="divide-y divide-gray-100">
               {scans.map((scan) => {
                 const uploadStatus = getUploadStatus(scan.images);
+                const inBloom = isScanInBloom(scan.images);
                 const canUpload =
                   uploadStatus.text !== 'All uploaded' &&
                   uploadStatus.text !== 'No images';
@@ -701,11 +706,17 @@ export function BrowseScans() {
                           </button>
                         </HoverLabel>
                       )}
-                      <HoverLabel label="Delete scan">
+                      <HoverLabel
+                        label={
+                          inBloom ? SCAN_IN_BLOOM_DELETE_MESSAGE : 'Delete scan'
+                        }
+                        wrap={inBloom}
+                      >
                         <button
                           type="button"
                           onClick={() => handleDelete(scan)}
                           disabled={
+                            inBloom ||
                             deleteInProgress === scan.id ||
                             uploadInProgress === scan.id
                           }

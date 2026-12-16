@@ -13,6 +13,7 @@ import {
 import '@testing-library/jest-dom';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ScanPreview } from '../../../src/renderer/ScanPreview';
+import { SCAN_IN_BLOOM_DELETE_MESSAGE } from '../../../src/utils/scan-in-bloom';
 
 const mockNavigate = vi.fn();
 vi.mock('react-router-dom', async () => {
@@ -80,6 +81,41 @@ function renderPage() {
 }
 
 describe('ScanPreview delete flow', () => {
+  it('disables Delete for a scan that is already in Bloom, and says why (#555)', async () => {
+    mockGet.mockResolvedValue({
+      success: true,
+      data: {
+        ...baseScan,
+        images: [
+          { id: 'img-1', frame_number: 1, path: 'a.png', status: 'uploaded' },
+        ],
+      },
+    });
+    renderPage();
+    const del = await screen.findByRole('button', { name: 'Delete' });
+
+    expect(del).toBeDisabled();
+    expect(del).toHaveAttribute('title', SCAN_IN_BLOOM_DELETE_MESSAGE);
+  });
+
+  it('keeps Delete enabled for a scan whose frames are only pending or failed (#555)', async () => {
+    mockGet.mockResolvedValue({
+      success: true,
+      data: {
+        ...baseScan,
+        images: [
+          { id: 'img-1', frame_number: 1, path: 'a.png', status: 'failed' },
+          { id: 'img-2', frame_number: 2, path: 'b.png', status: 'pending' },
+        ],
+      },
+    });
+    renderPage();
+    const del = await screen.findByRole('button', { name: 'Delete' });
+
+    expect(del).not.toBeDisabled();
+    expect(del).toHaveAttribute('title', 'Delete scan');
+  });
+
   it('has a delete button in the toolbar', async () => {
     renderPage();
     await screen.findByRole('heading', { name: 'PLANT-001' });

@@ -30,6 +30,10 @@ import {
   createdAccessionId,
   emptyAccessionError,
 } from './experiment-accession-rule';
+import {
+  isScanInBloom,
+  SCAN_IN_BLOOM_DELETE_MESSAGE,
+} from '../utils/scan-in-bloom';
 
 /** Largest page of full scans (with image rows) db:scans:list returns. */
 const MAX_PAGE_SIZE = 100;
@@ -1527,6 +1531,15 @@ export async function scansDelete(
   markMetadataDeleted: (outputDir: string) => void
 ): Promise<DatabaseResponse> {
   try {
+    // A scan already in Bloom is only marked deleted here, and Bloom keeps it (#555).
+    const frames = await db.image.findMany({
+      where: { scan_id: id },
+      select: { status: true },
+    });
+    if (isScanInBloom(frames)) {
+      return { success: false, error: SCAN_IN_BLOOM_DELETE_MESSAGE };
+    }
+
     const scan = await db.scan.update({
       where: { id },
       data: { deleted: true },
