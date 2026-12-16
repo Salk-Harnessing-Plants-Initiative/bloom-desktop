@@ -37,9 +37,10 @@ import {
 import {
   CREDENTIALS_REQUIRED_MESSAGE,
   saveSubmittedConfig,
-  toRendererConfig,
   withResolvedPassword,
 } from './config-password';
+import { DatabaseConfigError } from './database-url';
+import { getRendererConfig, saveRefusedForUnreadableEnv } from './config-load';
 import {
   getPythonExecutablePath,
   validatePythonExecutable,
@@ -868,7 +869,7 @@ ipcMain.handle('scanner:get-scanner-id', (): string => {
  */
 ipcMain.handle('config:get', async () => {
   try {
-    return toRendererConfig(loadEnvConfig(ENV_PATH));
+    return getRendererConfig(ENV_PATH);
   } catch (error) {
     console.error('config:get error:', error);
     throw error;
@@ -881,6 +882,10 @@ ipcMain.handle('config:get', async () => {
  */
 ipcMain.handle('config:set', async (_event, submitted: MachineConfig) => {
   try {
+    // Never save over a .env that exists but can't be read (#532)
+    const refused = saveRefusedForUnreadableEnv(ENV_PATH);
+    if (refused) return refused;
+
     // Blank password keeps the stored one (#391)
     const result = saveSubmittedConfig(submitted, {
       load: () => loadEnvConfig(ENV_PATH),
@@ -1231,6 +1236,17 @@ app.on('ready', async () => {
       errorStack
     );
     resolveAppReady({ success: false, error: errorMessage });
+
+    // A BLOOM_DATABASE_URL naming a missing file, or not a file: URL, stops the app
+    // rather than running on an empty or wrong database (#532).
+    if (error instanceof DatabaseConfigError) {
+      dialog.showErrorBox(
+        "Bloom Desktop can't start",
+        `${errorMessage}\n\nNo database was created, and the station's data wasn't changed. Check BLOOM_DATABASE_URL.`
+      );
+      app.quit();
+      return;
+    }
 
     // Send error to renderer so user can see it in DevTools
     if (mainWindow && !mainWindow.isDestroyed()) {

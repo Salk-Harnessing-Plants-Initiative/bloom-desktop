@@ -13,7 +13,8 @@ import type { MachineConfig, Scanner } from '../main/config-store';
 import type { DetectedCamera } from '../types/camera';
 import type { HardwareStatus } from '../types/electron';
 
-type FormState = 'loading' | 'config'; // Removed 'login' state
+// 'loadError': .env exists but can't be read, so no form is offered (#532)
+type FormState = 'loading' | 'config' | 'loadError';
 type CameraTestStatus = 'idle' | 'testing' | 'success' | 'error';
 
 interface FormErrors {
@@ -34,6 +35,7 @@ export function MachineConfiguration() {
   // until a restart after a mode change) no Camera Settings page is routed.
   const { mode: runningMode } = useAppMode();
   const [formState, setFormState] = useState<FormState>('loading');
+  const [loadError, setLoadError] = useState('');
 
   // Unified config state (includes credentials)
   const [config, setConfig] = useState<MachineConfig>({
@@ -132,25 +134,34 @@ export function MachineConfiguration() {
     }
   };
 
+  // Load the configuration. A .env that can't be read shows an error with Retry, not
+  // a defaults form whose Save would write over it (#532).
+  const loadConfiguration = async () => {
+    setFormState('loading');
+    try {
+      const configData = await window.electron.config.get();
+      if (configData.loadError) {
+        setLoadError(configData.loadError);
+        setFormState('loadError');
+        return;
+      }
+
+      // Set unified config (includes credentials)
+      setConfig(configData.config);
+      setOriginalConfig(configData.config);
+      setHasSavedPassword(configData.hasCredentials);
+      setFormState('config');
+    } catch (error) {
+      console.error('Failed to load configuration:', error);
+      setLoadError(
+        `Couldn't load the machine configuration: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+      setFormState('loadError');
+    }
+  };
+
   // Load configuration on mount
   useEffect(() => {
-    const loadConfiguration = async () => {
-      try {
-        const configData = await window.electron.config.get();
-
-        // Set unified config (includes credentials)
-        setConfig(configData.config);
-        setOriginalConfig(configData.config);
-        setHasSavedPassword(configData.hasCredentials);
-
-        // Always show config form (no login screen)
-        setFormState('config');
-      } catch (error) {
-        console.error('Failed to load configuration:', error);
-        setFormState('config'); // Fall back to config form
-      }
-    };
-
     loadConfiguration();
   }, []);
 
@@ -385,6 +396,26 @@ export function MachineConfiguration() {
     return (
       <div className="flex items-center justify-center h-full">
         <div className="text-gray-600">Loading configuration...</div>
+      </div>
+    );
+  }
+
+  if (formState === 'loadError') {
+    return (
+      <div className="p-8 max-w-4xl mx-auto">
+        <div
+          role="alert"
+          className="rounded-md border border-red-200 bg-red-50 p-4"
+        >
+          <p className="text-sm text-red-800">{loadError}</p>
+          <button
+            type="button"
+            onClick={loadConfiguration}
+            className="mt-3 rounded-md bg-red-600 px-3 py-1 text-sm text-white hover:bg-red-700"
+          >
+            Retry
+          </button>
+        </div>
       </div>
     );
   }
