@@ -245,33 +245,6 @@ npm run package
 
 The packaged app is a snapshot. Unlike `npm run dev`, it doesn't auto-reload.
 
-## Bloom Uploads
-
-### "This scan is already in Bloom, so it can't be deleted here"
-
-**Symptom:** The Delete button for a scan is greyed out, and its label says the scan is already in Bloom.
-
-**Cause:** Some of the scan's frames are uploaded (or uploading). Deleting in Bloom Desktop only hides the scan on the station; Bloom would keep it. So a scan that is in Bloom has to be removed in Bloom first, by an admin.
-
-**Redoing a plant the same day:** Bloom keeps one scan per plant per day, so a redo can't reach Bloom while the first scan is there. If the redo was already uploaded, its frames show "failed" with "Bloom still has the scan of this plant you deleted…" or "Bloom already has a scan of this plant from the same day…".
-
-**Solution (admin):**
-
-1. In Bloom (Supabase), find the `cyl_scans` row for the plant and date. Check it is the scan to remove, then delete it. Its `cyl_images` rows go with it. The image files stay in storage.
-2. Close Bloom Desktop on the station, and back up the database: copy `~/.bloom/data/bloom.db` (Windows: `C:\Users\<username>\.bloom\data\bloom.db`) to a new file name.
-3. Find the scan's id and set its frames back to `pending`, with `sqlite3` on the database:
-
-   ```sql
-   SELECT s."id", s."plant_id", datetime(s."capture_date" / 1000, 'unixepoch') AS captured_utc, e."name"
-   FROM "Scan" s JOIN "Experiment" e ON e."id" = s."experiment_id"
-   WHERE s."plant_id" = '<barcode>' AND s."deleted" = 0;
-
-   UPDATE "Image" SET "status" = 'pending' WHERE "scan_id" = '<scan id>';
-   ```
-
-4. Start Bloom Desktop and delete the scan in Browse Scans. Deleting it in the app also marks its `metadata.json` deleted.
-5. Scan the plant again with the same barcode, or, if the redo was already captured, press Upload on it.
-
 ## Related Documentation
 
 - [Camera Testing Guide](CAMERA_TESTING.md)

@@ -135,6 +135,10 @@ describe('BrowseScans delete flow', () => {
     expect(del).toBeDisabled();
     const label = del.parentElement?.querySelector('[role="tooltip"]');
     expect(label).toHaveTextContent(SCAN_IN_BLOOM_DELETE_MESSAGE);
+    // Delete sits in the last column of a table that hides overflow, so the long
+    // label lines up with the button's right edge instead of centring on it.
+    expect(label?.className).toContain('right-0');
+    expect(label?.className).not.toContain('-translate-x-1/2');
   });
 
   it('keeps Delete enabled for a scan whose frames are only pending or failed (#555)', async () => {
@@ -155,6 +159,7 @@ describe('BrowseScans delete flow', () => {
     expect(del).not.toBeDisabled();
     const label = del.parentElement?.querySelector('[role="tooltip"]');
     expect(label).toHaveTextContent('Delete scan');
+    expect(label?.className).toContain('-translate-x-1/2');
   });
 
   it('sets the Delete button apart from View and Upload, behind a divider', async () => {
