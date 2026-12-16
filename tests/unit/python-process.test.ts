@@ -408,3 +408,83 @@ describe('handleStdout', () => {
     expect(() => pyProc.stop()).not.toThrow();
   });
 });
+
+describe('PythonProcess.start when Python exits before it is ready (#538)', () => {
+  let proc: PythonProcess;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    // handleStdout's mockReturnValue would hand every start() the same child, whose
+    // first 'exit' callback belongs to an older start. Give each start its own child.
+    vi.mocked(spawn).mockImplementation(() => createMockProcess() as never);
+    proc = new PythonProcess('/fake/python', ['--ipc']);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    proc.stop();
+  });
+
+  function latestChild() {
+    return vi.mocked(spawn).mock.results[
+      vi.mocked(spawn).mock.results.length - 1
+    ].value as ReturnType<typeof createMockProcess>;
+  }
+
+  function exitCallbackOf(child: ReturnType<typeof createMockProcess>) {
+    return child.on.mock.calls.find(([event]) => event === 'exit')?.[1] as (
+      code: number | null
+    ) => void;
+  }
+
+  it('fails at once with the exit code and the last stderr line', async () => {
+    const startPromise = proc.start();
+    const child = latestChild();
+
+    child.stderr.emit(
+      'data',
+      Buffer.from('ImportError: DLL load failed while importing pylon\n')
+    );
+    exitCallbackOf(child)(1);
+
+    // No timer advance: start() must not wait for the startup timeout.
+    await expect(startPromise).rejects.toThrow(
+      'Python process exited with code 1: ImportError: DLL load failed while importing pylon'
+    );
+  });
+
+  it('fails at once with the exit code when Python wrote nothing to stderr', async () => {
+    const startPromise = proc.start();
+    exitCallbackOf(latestChild())(3);
+
+    await expect(startPromise).rejects.toThrow(
+      'Python process exited with code 3'
+    );
+  });
+
+  it('does not report a startup timeout later', async () => {
+    const startPromise = proc.start();
+    exitCallbackOf(latestChild())(1);
+    await expect(startPromise).rejects.toThrow('exited with code 1');
+
+    // The startup timer was cleared on exit, so nothing is left to fire.
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('can be started again after the failed start', async () => {
+    const first = proc.start();
+    exitCallbackOf(latestChild())(1);
+    await expect(first).rejects.toThrow('exited with code 1');
+
+    const second = proc.start();
+    proc.emit('status', 'IPC handler ready');
+    await expect(second).resolves.toBeUndefined();
+  });
+
+  it('still starts normally when Python becomes ready', async () => {
+    const startPromise = proc.start();
+    proc.emit('status', 'IPC handler ready');
+    await expect(startPromise).resolves.toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
