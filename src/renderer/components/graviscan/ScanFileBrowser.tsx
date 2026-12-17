@@ -1,13 +1,14 @@
 /**
  * Scan File Browser
  *
- * Shows the newest scan files (at most SCAN_FILES_LIMIT) during and after
- * scanning. Clicking a file opens its folder in the system file manager.
- * Older scans are viewed in Browse Scans, which the panel links to.
+ * Shows the current scan session's newest files (at most SCAN_FILES_LIMIT).
+ * Clicking a file opens its folder in the system file manager. Older scans
+ * are viewed in Browse Scans, which the panel links to.
  *
- * The list is loaded when the panel opens, when the session folder changes
- * and when a scan completes, and every 2 s while a scan is running. It is not
- * reloaded while idle.
+ * Nothing is listed until Start Scan creates a session folder. After that,
+ * the list is loaded when the session folder changes and when a scan
+ * completes, and every 2 s while a scan is running. It is not reloaded while
+ * idle.
  */
 
 import { useState, useEffect, useRef } from 'react';
@@ -59,7 +60,7 @@ export function ScanFileBrowser({
     autoUploadStatus === 'waiting' ||
     autoUploadStatus === 'uploading';
   const [files, setFiles] = useState<ScanFile[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => sessionDir !== null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const prevFileCount = useRef(0);
   const sessionDirRef = useRef(sessionDir);
@@ -67,10 +68,15 @@ export function ScanFileBrowser({
 
   // Always reads the latest sessionDir via ref so event listeners stay correct
   const loadFiles = async () => {
+    const dir = sessionDirRef.current;
+    if (!dir) {
+      // No session yet: nothing to show, and nothing to read.
+      setFiles([]);
+      setLoading(false);
+      return;
+    }
     try {
-      const result = await window.electron.graviscan.listScanFiles(
-        sessionDirRef.current ?? undefined
-      );
+      const result = await window.electron.graviscan.listScanFiles(dir);
       if (result.success) {
         setFiles(result.files);
 
@@ -87,8 +93,8 @@ export function ScanFileBrowser({
     }
   };
 
-  // Load on open and when the session folder or scanning state changes;
-  // poll every 2 s only while a scan is running.
+  // Load when the session folder or scanning state changes; poll every 2 s
+  // only while a scan is running.
   useEffect(() => {
     loadFiles();
     if (!isScanning) return;
@@ -117,10 +123,28 @@ export function ScanFileBrowser({
     );
   }
 
+  const browseScansLink = (
+    <Link
+      to="/browse-scans"
+      aria-disabled={navLocked}
+      onClick={(e) => {
+        if (navLocked) e.preventDefault();
+      }}
+      className={
+        navLocked
+          ? 'text-gray-400 cursor-not-allowed'
+          : 'text-blue-600 hover:text-blue-800 hover:underline'
+      }
+    >
+      See all scans in Browse Scans
+    </Link>
+  );
+
   if (files.length === 0) {
     return (
-      <div className="flex items-center justify-center h-full text-gray-400 text-sm">
-        No scan files yet
+      <div className="flex flex-col items-center justify-center gap-2 h-full text-sm text-gray-400">
+        <p>No scans in this session yet</p>
+        <p className="text-xs">{browseScansLink}</p>
       </div>
     );
   }
@@ -194,20 +218,7 @@ export function ScanFileBrowser({
       </div>
       <div className="flex-shrink-0 px-3 py-2 border-t border-gray-200 text-xs text-gray-500">
         <p>Showing the latest {SCAN_FILES_LIMIT} files</p>
-        <Link
-          to="/browse-scans"
-          aria-disabled={navLocked}
-          onClick={(e) => {
-            if (navLocked) e.preventDefault();
-          }}
-          className={
-            navLocked
-              ? 'text-gray-400 cursor-not-allowed'
-              : 'text-blue-600 hover:text-blue-800 hover:underline'
-          }
-        >
-          See all scans in Browse Scans
-        </Link>
+        {browseScansLink}
       </div>
     </div>
   );

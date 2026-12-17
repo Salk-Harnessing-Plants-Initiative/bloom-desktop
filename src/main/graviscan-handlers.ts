@@ -17,7 +17,7 @@ import { detectEpsonScanners } from './lsusb-detection';
 import { detectMockScanners, readMockControl } from './graviscan-mock';
 import { resolveGraviScanPath } from './graviscan-path-utils';
 import { getGraviscanOutputDir } from './graviscan-output-dir';
-import { listRecentScanFiles } from './scan-file-listing';
+import { listScanFilesResponse } from './scan-file-listing';
 import {
   upsertScannerRow,
   disableStaleScannerRows,
@@ -1725,36 +1725,11 @@ export function registerGraviscanHandlers(
   });
 
   /**
-   * List the newest scan images (at most SCAN_FILES_LIMIT) in the given
-   * session folder, or in the scan output folder when none is given.
+   * List the current scan session's newest images (at most
+   * SCAN_FILES_LIMIT). With no session folder, returns no files.
    */
-  ipcMain.handle(
-    'graviscan:list-scan-files',
-    async (_event, dirPath?: string) => {
-      try {
-        let outputDir = dirPath;
-        if (!outputDir) {
-          const homeDir = app.getPath('home');
-          outputDir = getGraviscanOutputDir({
-            envPath: path.join(homeDir, '.bloom', '.env'),
-            homeDir,
-            appPath: app.getAppPath(),
-            isDev: process.env.NODE_ENV === 'development',
-          });
-        }
-
-        const files = await listRecentScanFiles(outputDir);
-        return { success: true, files };
-      } catch (error) {
-        console.error('[GraviScan] Error listing scan files:', error);
-        return {
-          success: false,
-          files: [],
-          error:
-            error instanceof Error ? error.message : 'Failed to list files',
-        };
-      }
-    }
+  ipcMain.handle('graviscan:list-scan-files', (_event, dirPath?: string) =>
+    listScanFilesResponse(dirPath)
   );
 
   /**

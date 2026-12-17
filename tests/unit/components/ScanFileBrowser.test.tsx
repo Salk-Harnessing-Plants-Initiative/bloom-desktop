@@ -1,9 +1,10 @@
 /**
  * Tests for the Scan Files panel on Capture Scan.
  *
- * The panel must not keep reloading while idle, must never show more than
- * 10 files, and must point operators to Browse Scans for older ones without
- * getting around the sidebar's navigation lock.
+ * The panel shows the current scan session's newest files. It must not list
+ * anything before a session exists, must not keep reloading while idle, must
+ * never show more than 10 files, and must point operators to Browse Scans for
+ * older ones without getting around the sidebar's navigation lock.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -17,6 +18,8 @@ let uploadStatus: AutoUploadStatus = 'idle';
 vi.mock('../../../src/renderer/contexts/UploadStatusContext', () => ({
   useUploadStatus: () => ({ autoUploadStatus: uploadStatus }),
 }));
+
+const SESSION = '/data/bloom/graviscan/Exp_wave0_20261217T150000';
 
 const listScanFiles = vi.fn();
 let scanCompleteHandler: (() => void) | null = null;
@@ -42,7 +45,7 @@ function renderPanel(
           element={
             <ScanFileBrowser
               isScanning={p.isScanning ?? false}
-              sessionDir={p.sessionDir ?? null}
+              sessionDir={'sessionDir' in p ? (p.sessionDir ?? null) : SESSION}
             />
           }
         />
@@ -92,11 +95,50 @@ afterEach(() => {
 });
 
 describe('ScanFileBrowser', () => {
-  it('loads the list once when it opens', async () => {
+  it('lists nothing before a session exists', async () => {
+    renderPanel({ sessionDir: null });
+    await flush();
+
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+
+    expect(listScanFiles).not.toHaveBeenCalled();
+    expect(
+      screen.getByText('No scans in this session yet')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('See all scans in Browse Scans')
+    ).toBeInTheDocument();
+  });
+
+  it('does not list anything on a scan-complete event without a session', async () => {
+    renderPanel({ sessionDir: null });
+    await flush();
+
+    await act(async () => {
+      scanCompleteHandler?.();
+    });
+
+    expect(listScanFiles).not.toHaveBeenCalled();
+  });
+
+  it('shows the empty-session message when the session has no images yet', async () => {
+    listScanFiles.mockResolvedValue({ success: true, files: [] });
+    renderPanel();
+    await flush();
+
+    expect(
+      screen.getByText('No scans in this session yet')
+    ).toBeInTheDocument();
+  });
+
+  it('loads the session list once when it opens', async () => {
     renderPanel();
     await flush();
 
     expect(listScanFiles).toHaveBeenCalledTimes(1);
+    expect(listScanFiles).toHaveBeenCalledWith(SESSION);
     expect(screen.getByText('img0.tif')).toBeInTheDocument();
   });
 
@@ -159,8 +201,14 @@ describe('ScanFileBrowser', () => {
     rerenderWith({ sessionDir: '/data/new-session' });
     await flush();
 
-    expect(listScanFiles).toHaveBeenCalledTimes(2);
+    expect(listScanFiles).toHaveBeenCalledTimes(1);
     expect(listScanFiles).toHaveBeenLastCalledWith('/data/new-session');
+
+    rerenderWith({ sessionDir: '/data/next-session' });
+    await flush();
+
+    expect(listScanFiles).toHaveBeenCalledTimes(2);
+    expect(listScanFiles).toHaveBeenLastCalledWith('/data/next-session');
   });
 
   it('never shows more than 10 files', async () => {

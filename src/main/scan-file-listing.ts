@@ -1,10 +1,9 @@
 /**
  * Listing for the Capture Scan page's Scan Files panel.
  *
- * The scan output folder can hold tens of thousands of images, so this
- * returns only the newest few and reads only the folders it needs: it walks
- * the subfolders newest first and stops once the remaining folders are
- * clearly older than everything it has kept.
+ * The panel shows the current scan session's newest images. Only the session
+ * folder is listed, never the whole scan output folder, which can hold tens
+ * of thousands of images.
  */
 
 import * as fs from 'fs';
@@ -12,14 +11,6 @@ import * as path from 'path';
 import { SCAN_FILES_LIMIT } from '../types/graviscan';
 
 export { SCAN_FILES_LIMIT };
-
-/**
- * A folder's time is set when an image is created in it, but the image's own
- * time is set when writing finishes, a little later. A folder is only skipped
- * when it is older than the oldest kept image by more than this margin, so an
- * image still being written when its folder's time was set is never missed.
- */
-export const FOLDER_TIME_MARGIN_MS = 10 * 60 * 1000;
 
 const IMAGE_EXTENSIONS = new Set(['.tif', '.tiff', '.png', '.jpg', '.jpeg']);
 
@@ -31,53 +22,17 @@ export interface ScanFileEntry {
   folder: string;
 }
 
-interface Candidate {
-  name: string;
-  path: string;
-  size: number;
-  mtimeMs: number;
-  folder: string;
-}
-
-function isImage(name: string): boolean {
-  return IMAGE_EXTENSIONS.has(path.extname(name).toLowerCase());
-}
-
-function newestFirst(a: Candidate, b: Candidate): number {
-  return b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name);
-}
-
-/** Stat the images among `names`; files that can't be read are skipped. */
-async function statImages(
-  dir: string,
-  names: string[],
-  folder: string
-): Promise<Candidate[]> {
-  const stats = await Promise.all(
-    names.filter(isImage).map(async (name) => {
-      const filePath = path.join(dir, name);
-      try {
-        const stat = await fs.promises.stat(filePath);
-        if (!stat.isFile()) return null;
-        return {
-          name,
-          path: filePath,
-          size: stat.size,
-          mtimeMs: stat.mtimeMs,
-          folder,
-        };
-      } catch {
-        return null;
-      }
-    })
-  );
-  return stats.filter((c): c is Candidate => c !== null);
+export interface ListScanFilesResponse {
+  success: boolean;
+  files: ScanFileEntry[];
+  error?: string;
 }
 
 /**
- * The newest `limit` images in `dir` and its immediate subfolders, newest
- * first. A missing `dir` gives no files; unreadable subfolders and files are
- * skipped. Other errors reading `dir` itself are thrown.
+ * The newest `limit` images directly in `dir`, newest first. Subfolders are
+ * not listed. A missing `dir` (a session folder not created yet) gives no
+ * files; images that can't be read are skipped. Other errors reading `dir`
+ * are thrown.
  */
 export async function listRecentScanFiles(
   dir: string,
@@ -91,58 +46,60 @@ export async function listRecentScanFiles(
     throw error;
   }
 
-  // Images directly in `dir` (a session folder, or loose files in the
-  // output folder).
-  let kept = (
-    await statImages(
-      dir,
-      entries.filter((e) => !e.isDirectory()).map((e) => e.name),
-      path.basename(dir)
-    )
-  )
-    .sort(newestFirst)
-    .slice(0, limit);
+  const folder = path.basename(dir);
+  const images = await Promise.all(
+    entries
+      .filter(
+        (e) =>
+          !e.isDirectory() &&
+          IMAGE_EXTENSIONS.has(path.extname(e.name).toLowerCase())
+      )
+      .map(async (e) => {
+        const filePath = path.join(dir, e.name);
+        try {
+          const stat = await fs.promises.stat(filePath);
+          if (!stat.isFile()) return null;
+          return {
+            name: e.name,
+            path: filePath,
+            size: stat.size,
+            mtimeMs: stat.mtimeMs,
+          };
+        } catch {
+          return null;
+        }
+      })
+  );
 
-  // Subfolders, newest first by the folder's own time.
-  const folders = (
-    await Promise.all(
-      entries
-        .filter((e) => e.isDirectory())
-        .map(async (e) => {
-          const folderPath = path.join(dir, e.name);
-          try {
-            const stat = await fs.promises.stat(folderPath);
-            return { name: e.name, path: folderPath, mtimeMs: stat.mtimeMs };
-          } catch {
-            return null;
-          }
-        })
-    )
-  )
-    .filter((f): f is { name: string; path: string; mtimeMs: number } => !!f)
-    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return images
+    .filter((f): f is NonNullable<typeof f> => f !== null)
+    .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name))
+    .slice(0, limit)
+    .map((f) => ({
+      name: f.name,
+      path: f.path,
+      size: f.size,
+      modifiedAt: new Date(f.mtimeMs).toISOString(),
+      folder,
+    }));
+}
 
-  for (const folder of folders) {
-    if (kept.length >= limit) {
-      const oldestKept = kept[kept.length - 1].mtimeMs;
-      if (folder.mtimeMs < oldestKept - FOLDER_TIME_MARGIN_MS) break;
-    }
-
-    let names: string[];
-    try {
-      names = await fs.promises.readdir(folder.path);
-    } catch {
-      continue;
-    }
-    const images = await statImages(folder.path, names, folder.name);
-    kept = [...kept, ...images].sort(newestFirst).slice(0, limit);
+/**
+ * The `graviscan:list-scan-files` response. With no session folder there is
+ * nothing to show, so nothing is read.
+ */
+export async function listScanFilesResponse(
+  dirPath?: string
+): Promise<ListScanFilesResponse> {
+  if (!dirPath) return { success: true, files: [] };
+  try {
+    return { success: true, files: await listRecentScanFiles(dirPath) };
+  } catch (error) {
+    console.error('[GraviScan] Error listing scan files:', error);
+    return {
+      success: false,
+      files: [],
+      error: error instanceof Error ? error.message : 'Failed to list files',
+    };
   }
-
-  return kept.map((c) => ({
-    name: c.name,
-    path: c.path,
-    size: c.size,
-    modifiedAt: new Date(c.mtimeMs).toISOString(),
-    folder: c.folder,
-  }));
 }

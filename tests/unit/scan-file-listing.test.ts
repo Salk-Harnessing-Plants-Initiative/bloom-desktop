@@ -1,8 +1,9 @@
 /**
- * Tests for listRecentScanFiles: the Scan Files panel's listing.
+ * Tests for the Scan Files panel's listing.
  *
- * The station's output folder holds tens of thousands of images, so the
- * listing must return only the newest few and read only the folders it needs.
+ * The panel shows the current scan session's newest images. The main process
+ * lists only the session folder it is given, returns at most 10 images, and
+ * never falls back to the whole scan output folder.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -11,6 +12,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   listRecentScanFiles,
+  listScanFilesResponse,
   SCAN_FILES_LIMIT,
 } from '../../src/main/scan-file-listing';
 
@@ -33,26 +35,18 @@ function setTime(p: string, ms: number) {
   fs.utimesSync(p, t, t);
 }
 
-/**
- * Create a folder with `count` images, one minute apart, the newest at
- * `newestMs`. The folder's own time is set to `folderMs` (default: the
- * newest image's time), after the files are written.
- */
-function makeFolder(
-  name: string,
-  count: number,
-  newestMs: number,
-  folderMs: number = newestMs,
-  spacingMs: number = MIN
-): string {
+/** Create a folder with `count` images, one minute apart, the newest at `newestMs`. */
+function makeSession(name: string, count: number, newestMs: number): string {
   const dir = path.join(root, name);
-  fs.mkdirSync(dir);
+  fs.mkdirSync(dir, { recursive: true });
   for (let i = 0; i < count; i++) {
-    const file = path.join(dir, `${name}_img${String(i).padStart(4, '0')}.tif`);
+    const file = path.join(
+      dir,
+      `${path.basename(name)}_img${String(i).padStart(4, '0')}.tif`
+    );
     fs.writeFileSync(file, 'x');
-    setTime(file, newestMs - (count - 1 - i) * spacingMs);
+    setTime(file, newestMs - (count - 1 - i) * MIN);
   }
-  setTime(dir, folderMs);
   return dir;
 }
 
@@ -61,162 +55,138 @@ describe('listRecentScanFiles', () => {
     expect(SCAN_FILES_LIMIT).toBe(10);
   });
 
-  it('returns only the 10 newest images from a large folder tree, newest first', async () => {
-    for (let f = 0; f < 30; f++) {
-      makeFolder(`exp${String(f).padStart(2, '0')}`, 50, BASE + f * 1000 * MIN);
-    }
-
-    const files = await listRecentScanFiles(root);
-
-    expect(files).toHaveLength(10);
-    expect(files.every((f) => f.folder === 'exp29')).toBe(true);
-    expect(files[0].name).toBe('exp29_img0049.tif');
-    expect(files[9].name).toBe('exp29_img0040.tif');
-    const times = files.map((f) => new Date(f.modifiedAt).getTime());
-    expect([...times].sort((a, b) => b - a)).toEqual(times);
-  });
-
-  it('takes the newest 10 across two folders', async () => {
-    makeFolder('older', 20, BASE + 100 * MIN);
-    makeFolder('newer', 4, BASE + 200 * MIN);
-
-    const files = await listRecentScanFiles(root);
-
-    expect(files.map((f) => f.name)).toEqual([
-      'newer_img0003.tif',
-      'newer_img0002.tif',
-      'newer_img0001.tif',
-      'newer_img0000.tif',
-      'older_img0019.tif',
-      'older_img0018.tif',
-      'older_img0017.tif',
-      'older_img0016.tif',
-      'older_img0015.tif',
-      'older_img0014.tif',
-    ]);
-  });
-
-  it('returns everything, newest first, when there are fewer than 10 images', async () => {
-    makeFolder('a', 2, BASE + 10 * MIN);
-    makeFolder('b', 1, BASE + 20 * MIN);
-
-    const files = await listRecentScanFiles(root);
-
-    expect(files.map((f) => f.name)).toEqual([
-      'b_img0000.tif',
-      'a_img0001.tif',
-      'a_img0000.tif',
-    ]);
-  });
-
-  it('does not read folders well older than the oldest image it keeps', async () => {
-    makeFolder('new', 12, BASE + 1000 * MIN);
-    makeFolder('old1', 5, BASE + 500 * MIN);
-    makeFolder('old2', 5, BASE + 100 * MIN);
-
-    const readdir = vi.spyOn(fs.promises, 'readdir');
-    await listRecentScanFiles(root);
-
-    const read = readdir.mock.calls.map((c) => path.basename(String(c[0])));
-    expect(read).toContain('new');
-    expect(read).not.toContain('old1');
-    expect(read).not.toContain('old2');
-  });
-
-  it("still finds an image written a little after its folder's time changed", async () => {
-    // Folder B's time is set when its image is created; the image's own
-    // time is set when writing finishes, 30 s later. Folder A's 10 images
-    // (1 s apart) are all newer than B's folder time but older than B's
-    // image, so a walk without a margin would stop before reading B.
-    const SEC = 1000;
-    makeFolder('A', 10, BASE + 10 * SEC, BASE + 10 * SEC, SEC);
-    makeFolder('B', 1, BASE + 30 * SEC, BASE);
-
-    const files = await listRecentScanFiles(root);
-
-    expect(files[0].name).toBe('B_img0000.tif');
-    expect(files).toHaveLength(10);
-  });
-
-  it('lists only the given session folder, returning its 10 newest', async () => {
-    const session = makeFolder('session', 30, BASE + 500 * MIN);
-    makeFolder('other', 5, BASE + 900 * MIN);
+  it("returns the session's 10 newest images, newest first", async () => {
+    const session = makeSession('session', 30, BASE + 100 * MIN);
 
     const files = await listRecentScanFiles(session);
 
-    expect(files).toHaveLength(10);
-    expect(files.every((f) => f.folder === 'session')).toBe(true);
-    expect(files[0].name).toBe('session_img0029.tif');
+    expect(files.map((f) => f.name)).toEqual(
+      Array.from(
+        { length: 10 },
+        (_, i) => `session_img${String(29 - i).padStart(4, '0')}.tif`
+      )
+    );
   });
 
-  it('ignores files that are not images', async () => {
-    const dir = makeFolder('exp', 2, BASE + 10 * MIN);
-    fs.writeFileSync(path.join(dir, 'metadata.csv'), 'x');
-    fs.writeFileSync(path.join(dir, 'notes.txt'), 'x');
-    setTime(path.join(dir, 'metadata.csv'), BASE + 20 * MIN);
+  it('returns all images, newest first, when there are fewer than 10', async () => {
+    const session = makeSession('session', 3, BASE);
 
-    const files = await listRecentScanFiles(root);
+    const files = await listRecentScanFiles(session);
 
     expect(files.map((f) => f.name)).toEqual([
-      'exp_img0001.tif',
-      'exp_img0000.tif',
+      'session_img0002.tif',
+      'session_img0001.tif',
+      'session_img0000.tif',
     ]);
   });
 
-  it('includes images directly in the folder, labelled with its name', async () => {
-    const direct = path.join(root, 'loose.png');
-    fs.writeFileSync(direct, 'x');
-    setTime(direct, BASE + 50 * MIN);
-    makeFolder('exp', 1, BASE + 10 * MIN);
+  it('lists only the given folder, not its subfolders or sibling folders', async () => {
+    const session = makeSession('session', 2, BASE);
+    makeSession('session/nested', 5, BASE + 50 * MIN);
+    makeSession('other-session', 5, BASE + 90 * MIN);
 
-    const files = await listRecentScanFiles(root);
+    const files = await listRecentScanFiles(session);
 
-    expect(files[0]).toMatchObject({
-      name: 'loose.png',
-      path: direct,
-      folder: path.basename(root),
-    });
-    expect(files[1].folder).toBe('exp');
+    expect(files.map((f) => f.name)).toEqual([
+      'session_img0001.tif',
+      'session_img0000.tif',
+    ]);
+  });
+
+  it('ignores files that are not images', async () => {
+    const session = makeSession('session', 2, BASE);
+    fs.writeFileSync(path.join(session, 'metadata.csv'), 'x');
+    fs.writeFileSync(path.join(session, 'notes.txt'), 'x');
+    setTime(path.join(session, 'metadata.csv'), BASE + 20 * MIN);
+
+    const files = await listRecentScanFiles(session);
+
+    expect(files.map((f) => f.name)).toEqual([
+      'session_img0001.tif',
+      'session_img0000.tif',
+    ]);
   });
 
   it('returns each file with name, path, size, time and folder', async () => {
-    const dir = makeFolder('exp', 1, BASE);
-    const files = await listRecentScanFiles(root);
+    const session = makeSession('exp_wave0_20261201T000000', 1, BASE);
 
-    expect(files[0]).toEqual({
-      name: 'exp_img0000.tif',
-      path: path.join(dir, 'exp_img0000.tif'),
-      size: 1,
-      modifiedAt: new Date(BASE).toISOString(),
-      folder: 'exp',
-    });
+    const files = await listRecentScanFiles(session);
+
+    expect(files).toEqual([
+      {
+        name: 'exp_wave0_20261201T000000_img0000.tif',
+        path: path.join(session, 'exp_wave0_20261201T000000_img0000.tif'),
+        size: 1,
+        modifiedAt: new Date(BASE).toISOString(),
+        folder: 'exp_wave0_20261201T000000',
+      },
+    ]);
   });
 
-  it('returns no files when the folder does not exist', async () => {
+  it('returns no files when the folder does not exist yet', async () => {
     await expect(
-      listRecentScanFiles(path.join(root, 'missing'))
+      listRecentScanFiles(path.join(root, 'not-created-yet'))
     ).resolves.toEqual([]);
   });
 
-  it('skips a folder it cannot read', async () => {
-    makeFolder('good', 3, BASE + 10 * MIN);
-    makeFolder('bad', 3, BASE + 20 * MIN);
-
-    const real = fs.promises.readdir;
-    vi.spyOn(fs.promises, 'readdir').mockImplementation(((
+  it('skips an image it cannot read', async () => {
+    const session = makeSession('session', 3, BASE);
+    const realStat = fs.promises.stat;
+    vi.spyOn(fs.promises, 'stat').mockImplementation(((
       p: fs.PathLike,
       ...rest: unknown[]
     ) => {
-      if (path.basename(String(p)) === 'bad') {
+      if (path.basename(String(p)) === 'session_img0001.tif') {
         return Promise.reject(
           Object.assign(new Error('EACCES'), { code: 'EACCES' })
         );
       }
-      return (real as (...a: unknown[]) => unknown)(p, ...rest);
-    }) as typeof fs.promises.readdir);
+      return (realStat as (...a: unknown[]) => unknown)(p, ...rest);
+    }) as typeof fs.promises.stat);
 
-    const files = await listRecentScanFiles(root);
+    const files = await listRecentScanFiles(session);
 
-    expect(files.map((f) => f.folder)).toEqual(['good', 'good', 'good']);
+    expect(files.map((f) => f.name)).toEqual([
+      'session_img0002.tif',
+      'session_img0000.tif',
+    ]);
+  });
+});
+
+describe('listScanFilesResponse (graviscan:list-scan-files)', () => {
+  it('returns no files, without reading anything, when no folder is given', async () => {
+    const readdir = vi.spyOn(fs.promises, 'readdir');
+
+    for (const dirPath of [undefined, null, '']) {
+      await expect(
+        listScanFilesResponse(dirPath as string | undefined)
+      ).resolves.toEqual({ success: true, files: [] });
+    }
+    expect(readdir).not.toHaveBeenCalled();
+  });
+
+  it("returns the session's newest images", async () => {
+    const session = makeSession('session', 12, BASE);
+
+    const result = await listScanFilesResponse(session);
+
+    expect(result.success).toBe(true);
+    expect(result.files).toHaveLength(10);
+    expect(result.files[0].name).toBe('session_img0011.tif');
+  });
+
+  it('reports an error reading the folder as a failure', async () => {
+    vi.spyOn(fs.promises, 'readdir').mockRejectedValue(
+      Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })
+    );
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await listScanFilesResponse(path.join(root, 'session'));
+
+    expect(result).toEqual({
+      success: false,
+      files: [],
+      error: 'EIO: i/o error',
+    });
   });
 });
