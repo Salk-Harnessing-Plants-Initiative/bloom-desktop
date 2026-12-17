@@ -175,6 +175,12 @@ export interface GraviScanPlatformInfo {
  */
 export const GRAVISCAN_RESOLUTIONS = [200, 400, 600, 800, 1200, 1600] as const;
 
+/**
+ * Most files the Capture Scan page's Scan Files panel lists and shows.
+ * Older scans are viewed in Browse Scans.
+ */
+export const SCAN_FILES_LIMIT = 10;
+
 export type GraviScanResolution = (typeof GRAVISCAN_RESOLUTIONS)[number];
 
 /**

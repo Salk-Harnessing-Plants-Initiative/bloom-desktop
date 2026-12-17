@@ -1,12 +1,19 @@
 /**
  * Scan File Browser
  *
- * Shows scan output files in real-time during and after scanning.
- * Files being written are marked and non-clickable.
- * Completed files can be clicked to open in system file manager.
+ * Shows the newest scan files (at most SCAN_FILES_LIMIT) during and after
+ * scanning. Clicking a file opens its folder in the system file manager.
+ * Older scans are viewed in Browse Scans, which the panel links to.
+ *
+ * The list is loaded when the panel opens, when the session folder changes
+ * and when a scan completes, and every 2 s while a scan is running. It is not
+ * reloaded while idle.
  */
 
 import { useState, useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
+import { useUploadStatus } from '../../contexts/UploadStatusContext';
+import { SCAN_FILES_LIMIT } from '../../../types/graviscan';
 
 interface ScanFile {
   name: string;
@@ -44,6 +51,13 @@ export function ScanFileBrowser({
   needsReviewFiles = new Set(),
   sessionDir,
 }: ScanFileBrowserProps) {
+  const { autoUploadStatus } = useUploadStatus();
+  // Same rule as the sidebar (Layout.tsx): no leaving the page while a scan
+  // or an automatic upload is in progress.
+  const navLocked =
+    isScanning ||
+    autoUploadStatus === 'waiting' ||
+    autoUploadStatus === 'uploading';
   const [files, setFiles] = useState<ScanFile[]>([]);
   const [loading, setLoading] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -73,10 +87,12 @@ export function ScanFileBrowser({
     }
   };
 
-  // Poll for files — refresh every 2s during scan, 5s otherwise
+  // Load on open and when the session folder or scanning state changes;
+  // poll every 2 s only while a scan is running.
   useEffect(() => {
     loadFiles();
-    const interval = setInterval(loadFiles, isScanning ? 2000 : 5000);
+    if (!isScanning) return;
+    const interval = setInterval(loadFiles, 2000);
     return () => clearInterval(interval);
   }, [isScanning, sessionDir]);
 
@@ -112,7 +128,7 @@ export function ScanFileBrowser({
   return (
     <div className="flex flex-col h-full">
       <div ref={scrollRef} className="flex-1 overflow-y-auto">
-        {files.map((file) => {
+        {files.slice(0, SCAN_FILES_LIMIT).map((file) => {
           const needsReview =
             needsReviewFiles.has(file.path) ||
             [...needsReviewFiles].some(
@@ -175,6 +191,23 @@ export function ScanFileBrowser({
             </button>
           );
         })}
+      </div>
+      <div className="flex-shrink-0 px-3 py-2 border-t border-gray-200 text-xs text-gray-500">
+        <p>Showing the latest {SCAN_FILES_LIMIT} files</p>
+        <Link
+          to="/browse-scans"
+          aria-disabled={navLocked}
+          onClick={(e) => {
+            if (navLocked) e.preventDefault();
+          }}
+          className={
+            navLocked
+              ? 'text-gray-400 cursor-not-allowed'
+              : 'text-blue-600 hover:text-blue-800 hover:underline'
+          }
+        >
+          See all scans in Browse Scans
+        </Link>
       </div>
     </div>
   );
