@@ -8,13 +8,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 // identical body), and gets a REAL implementation rather than a `vi.fn()`
 // because this file asserts its output below.
 vi.mock('../../../src/main/lsusb-detection', () => ({
-  detectEpsonScanners: vi.fn(),
   detectEpsonScannersAsync: vi.fn(),
   buildSaneName: (bus: number, device: number) =>
     `epkowa:interpreter:${String(bus).padStart(3, '0')}:${String(device).padStart(3, '0')}`,
 }));
 
-import { detectEpsonScanners } from '../../../src/main/lsusb-detection';
+import { detectEpsonScannersAsync } from '../../../src/main/lsusb-detection';
 import {
   detectScanners,
   matchDetectedToDb,
@@ -30,7 +29,8 @@ import {
 } from '../../../src/main/graviscan/scanner-handlers';
 import type { DetectedScanner } from '../../../src/types/graviscan';
 
-const mockDetect = vi.mocked(detectEpsonScanners);
+// Detection is async only: a blocking `lsusb` froze the app (#509).
+const mockDetect = vi.mocked(detectEpsonScannersAsync);
 
 function createMockDb() {
   return {
@@ -75,7 +75,7 @@ describe('scanner-handlers', () => {
 
   describe('detectScanners', () => {
     it('should return detected scanners from lsusb', async () => {
-      mockDetect.mockReturnValue({
+      mockDetect.mockResolvedValue({
         success: true,
         scanners: [MOCK_SCANNER],
         count: 1,
@@ -122,7 +122,7 @@ describe('scanner-handlers', () => {
     });
 
     it('should propagate detection failure', async () => {
-      mockDetect.mockReturnValue({
+      mockDetect.mockResolvedValue({
         success: false,
         error: 'lsusb not found',
         scanners: [],
@@ -358,7 +358,7 @@ describe('scanner-handlers', () => {
     it('does not disable the fleet when no detected scanner has a usable usb_port', async () => {
       // A payload in which EVERY entry reports an empty usb_port is the
       // signature of a failed USB topology query, not of every scanner having
-      // been unplugged — detectEpsonScanners reports '' for all of them when
+      // been unplugged — detectEpsonScannersAsync reports '' for all of them when
       // `lsusb -t` fails. Disabling on that would take the whole fleet out on
       // evidence that says nothing about whether the scanners are present.
       db.graviScanner.findMany.mockResolvedValue([
@@ -628,7 +628,7 @@ describe('scanner-handlers', () => {
           enabled: true,
         },
       ]);
-      mockDetect.mockReturnValue({
+      mockDetect.mockResolvedValue({
         success: true,
         scanners: [{ ...MOCK_SCANNER, usb_port: '1-2' }],
         count: 1,
@@ -653,7 +653,7 @@ describe('scanner-handlers', () => {
           enabled: true,
         },
       ]);
-      mockDetect.mockReturnValue({ success: true, scanners: [], count: 0 });
+      mockDetect.mockResolvedValue({ success: true, scanners: [], count: 0 });
 
       const result = await validateConfig(db);
 
@@ -672,7 +672,7 @@ describe('scanner-handlers', () => {
           enabled: true,
         },
       ]);
-      mockDetect.mockReturnValue({ success: true, scanners: [], count: 0 });
+      mockDetect.mockResolvedValue({ success: true, scanners: [], count: 0 });
 
       const result = await validateConfig(db);
 
@@ -696,7 +696,7 @@ describe('scanner-handlers', () => {
           enabled: true,
         },
       ]);
-      mockDetect.mockReturnValue({
+      mockDetect.mockResolvedValue({
         success: true,
         scanners: [{ ...MOCK_SCANNER, usb_port: '1-2' }],
         count: 1,
@@ -728,7 +728,7 @@ describe('scanner-handlers', () => {
           enabled: true,
         },
       ]);
-      mockDetect.mockReturnValue({
+      mockDetect.mockResolvedValue({
         success: true,
         scanners: [{ ...MOCK_SCANNER, scanner_id: 's1' }],
         count: 1,
@@ -762,7 +762,7 @@ describe('scanner-handlers', () => {
           enabled: true,
         },
       ]);
-      mockDetect.mockReturnValue({
+      mockDetect.mockResolvedValue({
         success: true,
         scanners: [{ ...MOCK_SCANNER, scanner_id: 's1' }],
         count: 1,

@@ -5,7 +5,7 @@
  * USB address from its stable `usb_port` (issue #182).
  *
  * Detection is **always injected** here. No test may reach the real
- * `detectEpsonScanners()`: unmocked it spawns a real subprocess and the
+ * `detectEpsonScannersAsync()`: unmocked it spawns a real subprocess and the
  * outcome differs by platform (on Windows/macOS `lsusb` is absent so it
  * throws ENOENT → `detection-failed`; on `ubuntu-latest` `lsusb` exists but
  * finds no Epson → `not-detected`), so such a test would pass locally and
@@ -443,7 +443,7 @@ describe('refreshScannerUsbAddress', () => {
   });
 
   it('performs detection through a non-blocking interface', async () => {
-    // Decision 4: the synchronous `detectEpsonScanners()` blocks the main
+    // Decision 4: a synchronous `lsusb` blocks the main
     // process for up to ~10s, which during an active session delays
     // `scanInterval` and pushes other scanners' rows toward
     // SCAN_ROW_TIMEOUT_MS — #371's entry condition. Proving the event loop

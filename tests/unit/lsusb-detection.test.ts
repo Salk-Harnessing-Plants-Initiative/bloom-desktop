@@ -9,8 +9,9 @@
  * 2) using indentation depth in `lsusb -t` output to track hub nesting.
  *
  * The helpers (`parseLsusb`, `parseLsusbTree`, `buildUsbPort`, ...) are
- * private/unexported, so we test through the public `detectEpsonScanners()`
- * entry point by mocking `child_process`'s `execFileSync`.
+ * private/unexported, so we test through the public `detectEpsonScannersAsync()`
+ * entry point by mocking `child_process`'s `execFile`. There is no synchronous
+ * detection: it blocked the main process for up to ~10s (#509).
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -31,10 +32,8 @@ vi.mock('child_process', () => ({
 }));
 
 import { execFileSync, execFile } from 'child_process';
-import {
-  detectEpsonScanners,
-  detectEpsonScannersAsync,
-} from '../../src/main/lsusb-detection';
+import * as lsusbDetection from '../../src/main/lsusb-detection';
+import { detectEpsonScannersAsync } from '../../src/main/lsusb-detection';
 
 const mockExecFileSync = vi.mocked(execFileSync);
 const mockExecFile = vi.mocked(execFile);
@@ -58,14 +57,25 @@ function setExecFileImpl(impl: ExecFileCallbackForm) {
   mockExecFile.mockImplementation(impl as unknown as typeof execFile);
 }
 
-/**
- * Drive the callback-form `execFile` mock from the same
- * "what would lsusb print" function the sync tests use, so both shells are
- * exercised against identical input.
- */
+/** Drive the callback-form `execFile` mock from "what would lsusb print". */
 function wireAsyncExecFile(outputFor: (args: string[]) => string) {
   setExecFileImpl((_cmd, args, _opts, cb) => {
     cb(null, outputFor(args ?? []), '');
+  });
+}
+
+/**
+ * `lsusb` prints `lsusbOutput`; `lsusb -t` prints `treeOutput`, or fails when
+ * it is an Error.
+ */
+function wireLsusb(lsusbOutput: string, treeOutput: string | Error) {
+  setExecFileImpl((_cmd, args, _opts, cb) => {
+    if ((args ?? []).includes('-t')) {
+      if (treeOutput instanceof Error) cb(treeOutput, '', '');
+      else cb(null, treeOutput, '');
+      return;
+    }
+    cb(null, lsusbOutput, '');
   });
 }
 
@@ -78,23 +88,18 @@ const LSUSB_TWO_DEVICES = `Bus 001 Device 007: ID 04b8:013a EPSON EPSON Scanner
 Bus 001 Device 012: ID 04b8:013a EPSON EPSON Scanner
 Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub`;
 
-describe('detectEpsonScanners', () => {
+describe('detectEpsonScannersAsync — USB port paths', () => {
   beforeEach(() => {
-    mockExecFileSync.mockReset();
+    mockExecFile.mockReset();
   });
 
-  it('(a) scanner directly on a bus port gets usb_port like "1-3" (regression guard)', () => {
+  it('(a) scanner directly on a bus port gets usb_port like "1-3" (regression guard)', async () => {
     const treeOutput = `/:  Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/1p, 480M
     |__ Port 003: Dev 007, If 0, Class=Vendor Specific Class, Driver=usbfs, 480M`;
 
-    mockExecFileSync.mockImplementation((_cmd, args) => {
-      if (Array.isArray(args) && args.includes('-t')) {
-        return treeOutput;
-      }
-      return LSUSB_ONE_DEVICE;
-    });
+    wireLsusb(LSUSB_ONE_DEVICE, treeOutput);
 
-    const result = detectEpsonScanners();
+    const result = await detectEpsonScannersAsync();
 
     expect(result.success).toBe(true);
     expect(result.count).toBe(1);
@@ -103,7 +108,7 @@ describe('detectEpsonScanners', () => {
     expect(result.scanners[0].usb_device).toBe(7);
   });
 
-  it('(b) scanner behind a hub gets a hierarchical usb_port like "1-2.3" (new behavior)', () => {
+  it('(b) scanner behind a hub gets a hierarchical usb_port like "1-2.3" (new behavior)', async () => {
     // Hub is Dev 002 at depth 1 (port 2), scanner Dev 007 is nested at
     // depth 2 (port 3) beneath the hub — matches the file's own docstring
     // example indentation pattern (4 spaces per depth level).
@@ -111,21 +116,16 @@ describe('detectEpsonScanners', () => {
     |__ Port 002: Dev 002, If 0, Class=Hub, Driver=hub/4p, 480M
         |__ Port 003: Dev 007, If 0, Class=Vendor Specific Class, Driver=usbfs, 480M`;
 
-    mockExecFileSync.mockImplementation((_cmd, args) => {
-      if (Array.isArray(args) && args.includes('-t')) {
-        return treeOutput;
-      }
-      return LSUSB_ONE_DEVICE;
-    });
+    wireLsusb(LSUSB_ONE_DEVICE, treeOutput);
 
-    const result = detectEpsonScanners();
+    const result = await detectEpsonScannersAsync();
 
     expect(result.success).toBe(true);
     expect(result.count).toBe(1);
     expect(result.scanners[0].usb_port).toBe('1-2.3');
   });
 
-  it('(c) two scanners with the same raw port number but different hub parents get distinct usb_port values', () => {
+  it('(c) two scanners with the same raw port number but different hub parents get distinct usb_port values', async () => {
     // Dev 007 is directly on bus port 3 (no hub).
     // Dev 012 is on port 3 of a hub (Dev 002) plugged into bus port 5.
     // Both have raw port number "3" but must be disambiguated by hub
@@ -136,14 +136,9 @@ describe('detectEpsonScanners', () => {
     |__ Port 005: Dev 002, If 0, Class=Hub, Driver=hub/4p, 480M
         |__ Port 003: Dev 012, If 0, Class=Vendor Specific Class, Driver=usbfs, 480M`;
 
-    mockExecFileSync.mockImplementation((_cmd, args) => {
-      if (Array.isArray(args) && args.includes('-t')) {
-        return treeOutput;
-      }
-      return LSUSB_TWO_DEVICES;
-    });
+    wireLsusb(LSUSB_TWO_DEVICES, treeOutput);
 
-    const result = detectEpsonScanners();
+    const result = await detectEpsonScannersAsync();
 
     expect(result.success).toBe(true);
     expect(result.count).toBe(2);
@@ -162,24 +157,21 @@ describe('detectEpsonScanners', () => {
  * Both matter now that `scanner-usb-refresh`'s matcher does a linear scan
  * over this function's output, because the block *reorders* results.
  */
-describe('detectEpsonScanners — port deduplication', () => {
+describe('detectEpsonScannersAsync — port deduplication', () => {
   beforeEach(() => {
-    mockExecFileSync.mockReset();
+    mockExecFile.mockReset();
   });
 
-  it('keeps the highest device number when one port reports two enumerations', () => {
+  it('keeps the highest device number when one port reports two enumerations', async () => {
     // USB re-enumeration leaves a ghost: the same physical port appears
     // under both the old and the new device number. The newer one wins.
     const treeOutput = `/:  Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/1p, 480M
     |__ Port 003: Dev 007, If 0, Class=Vendor Specific Class, Driver=usbfs, 480M
     |__ Port 003: Dev 012, If 0, Class=Vendor Specific Class, Driver=usbfs, 480M`;
 
-    mockExecFileSync.mockImplementation((_cmd, args) => {
-      if (Array.isArray(args) && args.includes('-t')) return treeOutput;
-      return LSUSB_TWO_DEVICES;
-    });
+    wireLsusb(LSUSB_TWO_DEVICES, treeOutput);
 
-    const result = detectEpsonScanners();
+    const result = await detectEpsonScannersAsync();
 
     // Pin the surviving ENTRY, not an array index — the block pushes
     // port-less entries first and then `byPort.values()`, so index-based
@@ -189,30 +181,26 @@ describe('detectEpsonScanners — port deduplication', () => {
     expect(result.scanners[0].usb_port).toBe('1-3');
   });
 
-  it('includes port-less entries as-is rather than deduplicating them', () => {
+  it('includes port-less entries as-is rather than deduplicating them', async () => {
     // `lsusb -t` failing leaves usb_port '' for every device. Those cannot
     // be deduplicated by port, so they must survive individually — merging
     // them would silently drop a real scanner.
-    mockExecFileSync.mockImplementation((_cmd, args) => {
-      if (Array.isArray(args) && args.includes('-t')) {
-        throw new Error('lsusb -t failed');
-      }
-      return LSUSB_TWO_DEVICES;
-    });
+    wireLsusb(LSUSB_TWO_DEVICES, new Error('lsusb -t failed'));
 
-    const result = detectEpsonScanners();
+    const result = await detectEpsonScannersAsync();
 
     expect(result.scanners).toHaveLength(2);
-    expect(result.scanners.map((s) => s.usb_device).sort((a, b) => a - b)).toEqual([7, 12]);
+    expect(
+      result.scanners.map((s) => s.usb_device).sort((a, b) => a - b)
+    ).toEqual([7, 12]);
     expect(result.scanners.every((s) => s.usb_port === '')).toBe(true);
   });
 });
 
 /**
- * The async shell (design.md Decision 4). `detectEpsonScanners()` is
- * `execFileSync` twice with a 5s timeout each — up to ~10s with the
- * main-process event loop fully blocked, which during an active session
- * delays `scanInterval` and can push a healthy scanner's row past
+ * The async shell. A synchronous `lsusb` would block the main-process event
+ * loop for up to ~10s: the app stops answering (#509), and during an active
+ * session it delays `scanInterval` and can push a healthy scanner's row past
  * SCAN_ROW_TIMEOUT_MS, the entry condition for #371's permanent false
  * MISSING.
  */
@@ -230,7 +218,7 @@ describe('detectEpsonScannersAsync', () => {
       : LSUSB_ONE_DEVICE;
   }
 
-  it('detects a hub-attached scanner with the same hierarchical port as the sync shell', async () => {
+  it('detects a hub-attached scanner with its hierarchical port', async () => {
     wireAsyncExecFile(outputFor);
 
     const result = await detectEpsonScannersAsync();
@@ -242,20 +230,19 @@ describe('detectEpsonScannersAsync', () => {
     expect(result.scanners[0].usb_device).toBe(7);
   });
 
-  it('returns the identical result to the sync shell for identical input', async () => {
-    // The two shells share one pure parse-and-dedupe core. Task-level "same
-    // parsing, same shape" is not a guarantee, and the dedupe block carries
-    // an unfixed device-number-wrap hazard — so this pins that they really
-    // are the same code, not merely two implementations that agree today.
-    mockExecFileSync.mockImplementation((_cmd, args) =>
-      outputFor(Array.isArray(args) ? (args as string[]) : [])
-    );
+  it('is the only detection: the module exports no synchronous variant', () => {
+    // A blocking `detectEpsonScanners()` froze the whole app while the
+    // Capture Scan page loaded (#509). Keeping only the async shell means it
+    // can't be called again by accident.
+    expect('detectEpsonScanners' in lsusbDetection).toBe(false);
+  });
+
+  it('never runs lsusb synchronously', async () => {
     wireAsyncExecFile(outputFor);
 
-    const syncResult = detectEpsonScanners();
-    const asyncResult = await detectEpsonScannersAsync();
+    await detectEpsonScannersAsync();
 
-    expect(asyncResult).toEqual(syncResult);
+    expect(mockExecFileSync).not.toHaveBeenCalled();
   });
 
   it('reports lsusb being unavailable without throwing', async () => {

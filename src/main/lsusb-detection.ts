@@ -9,7 +9,6 @@
  * - `lsusb -t` — tree view with stable port numbers
  */
 
-import { execFileSync } from 'child_process';
 import type { DetectedScanner } from '../types/graviscan';
 
 /** Epson vendor ID */
@@ -142,11 +141,9 @@ export interface DetectEpsonScannersResult {
 /**
  * Turn raw `lsusb` and `lsusb -t` output into deduplicated scanners.
  *
- * **Pure.** Shared verbatim by the synchronous and asynchronous shells below,
- * which differ only in how they obtain the two strings. Task-level "same
- * parsing, same shape" is not a guarantee, and this is where the unfixed
- * device-number-wrap hazard lives (see the dedupe comment), so the two shells
- * must not be allowed to drift.
+ * **Pure**: no I/O, so it is tested directly on captured `lsusb` output.
+ * This is where the unfixed device-number-wrap hazard lives (see the dedupe
+ * comment).
  *
  * `treeOutput` is `null` when `lsusb -t` failed; port mapping is then
  * unavailable and every `usb_port` comes back `''`.
@@ -235,50 +232,12 @@ function detectionFailure(error: unknown): DetectEpsonScannersResult {
 }
 
 /**
- * Detect Epson scanners using lsusb.
+ * Detect Epson scanners using lsusb, without blocking.
  *
- * **Blocking.** This runs `execFileSync` twice with a 5s timeout each, so it
- * can hold the calling thread for up to ~10s. In the Electron main process
- * that stalls the whole event loop — no IPC handler runs and no subprocess
- * output is parsed for the duration. That is acceptable on the Configure
- * Scanner paths, which are operator-initiated and have no session running,
- * and it is why `detectEpsonScannersAsync()` exists for anything reachable
- * during an active scan.
- *
- * @returns Array of detected scanners with USB identifiers and computed SANE names.
- */
-export function detectEpsonScanners(): DetectEpsonScannersResult {
-  try {
-    // Run lsusb to find Epson devices
-    const lsusbOutput = execFileSync('lsusb', [], {
-      encoding: 'utf-8',
-      timeout: 5000,
-    });
-
-    // Run lsusb -t to get stable port mappings
-    let treeOutput: string | null = null;
-    try {
-      treeOutput = execFileSync('lsusb', ['-t'], {
-        encoding: 'utf-8',
-        timeout: 5000,
-        stdio: ['pipe', 'pipe', 'ignore'],
-      });
-    } catch {
-      console.warn('[lsusb] lsusb -t failed, port mapping unavailable');
-    }
-
-    return buildDetectionResult(lsusbOutput, treeOutput);
-  } catch (error) {
-    return detectionFailure(error);
-  }
-}
-
-/**
- * Non-blocking `detectEpsonScanners()`.
- *
- * Required for anything reachable during an active scan session
- * (`design.md` Decision 4). The synchronous variant blocks the main-process
- * event loop for up to ~10s, which is not merely latency: `scanInterval`'s
+ * This is the only detection. A synchronous `lsusb` (two `execFileSync`
+ * calls, 5s timeout each) blocked the main-process event loop for up to
+ * ~10s: the app answered nothing, and the Capture Scan page froze while it
+ * loaded (#509). During a session it is not merely latency: `scanInterval`'s
  * sleep is delayed with no drift compensation — a real interval error in a
  * gravitropism time series — and because libuv runs the timers phase before
  * the poll phase, a row whose `cycle-done` arrived on the pipe *during* the
@@ -286,8 +245,7 @@ export function detectEpsonScanners(): DetectEpsonScannersResult {
  * `'timeout'`. That is the entry condition for #371's permanent false
  * `MISSING` on an unrelated, healthy scanner.
  *
- * Shares `buildDetectionResult` with the synchronous shell, so the two
- * cannot drift.
+ * @returns Detected scanners with USB identifiers and computed SANE names.
  */
 export async function detectEpsonScannersAsync(): Promise<DetectEpsonScannersResult> {
   // Imported lazily rather than at module scope so that a test's

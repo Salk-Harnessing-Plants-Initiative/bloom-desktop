@@ -19,7 +19,6 @@ vi.mock('../../../src/main/graviscan/scan-logger', () => ({
 // and `reset-usb-handler.test.ts:5-7`. `buildSaneName` gets a REAL
 // implementation, not a `vi.fn()`, because assertions below check its output.
 vi.mock('../../../src/main/lsusb-detection', () => ({
-  detectEpsonScanners: vi.fn(),
   detectEpsonScannersAsync: vi.fn(),
   buildSaneName: (bus: number, device: number) =>
     `epkowa:interpreter:${String(bus).padStart(3, '0')}:${String(device).padStart(3, '0')}`,

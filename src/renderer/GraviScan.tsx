@@ -31,7 +31,6 @@ export function GraviScan() {
   const [experimentId, setExperimentId] = useState<string | null>(null);
   const [phenotyperId, setPhenotyperId] = useState<string | null>(null);
   const [resolution, setResolution] = useState<number>(DEFAULT_RESOLUTION_DPI);
-  const [saneNames, setSaneNames] = useState<Record<string, string>>({});
   const [sessionLoaded, setSessionLoaded] = useState(false);
 
   const { waveNumber, setWaveNumber, suggestedNextWave } =
@@ -109,29 +108,6 @@ export function GraviScan() {
     };
   }, []);
 
-  // Scanner sane_names are only needed to build the startScan() payload —
-  // fetched once, independent of the live getScannerStatus() poll.
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const result = unwrapGraviResult<{
-        success: boolean;
-        scanners?: Array<{ scanner_id: string; sane_name?: string }>;
-      }>(await window.electron.gravi.detectScanners());
-      if (cancelled) return;
-      if (result?.success && result.scanners) {
-        setSaneNames(
-          Object.fromEntries(
-            result.scanners.map((s) => [s.scanner_id, s.sane_name ?? ''])
-          )
-        );
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   const plateAssignments = usePlateAssignments({
     experimentId,
     waveNumber,
@@ -152,7 +128,6 @@ export function GraviScan() {
     resolution,
     scannerIds,
     gridModes,
-    saneNames,
     assignmentsByScanner: plateAssignments.assignmentsByScanner,
     isContinuous: continuousMode.isContinuous,
     intervalMinutes: continuousMode.intervalMinutes,
@@ -177,7 +152,7 @@ export function GraviScan() {
     }
   }, [scanSession.isScanning, refreshScannerStatus]);
 
-  const testScan = useTestScan({ scannerIds, gridModes, saneNames });
+  const testScan = useTestScan({ scannerIds, gridModes });
 
   const anyPlateFilled = useMemo(
     () =>

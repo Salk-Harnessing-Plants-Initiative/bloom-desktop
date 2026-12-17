@@ -23,7 +23,11 @@ import * as imageHandlers from './image-handlers';
 import * as scannerUpsert from './scanner-upsert';
 import * as verifyPlatesHandlers from './verify-plates';
 import * as excelParser from './excel-parser';
-import { buildStartScanPlan, buildTestScanPlan } from './start-scan-paths';
+import {
+  buildStartScanPlan,
+  buildTestScanPlan,
+  fillSavedSaneNames,
+} from './start-scan-paths';
 import type { SessionFns, ScanCoordinatorLike } from './session-handlers';
 import type { VerifyPlateInput, VerifyProgressEvent } from './verify-plates';
 import { isValidWaveNumber } from '../database-handlers';
@@ -315,6 +319,15 @@ export function registerGraviScanHandlers(
               },
               params
             );
+      // The page sends no device names: it runs no USB check on load
+      // (#509). Fill them from each scanner's saved address; the resolver
+      // below looks up the live name and falls back to this one.
+      if (plan.ok) {
+        plan = {
+          ...plan,
+          scanners: await fillSavedSaneNames(db, plan.scanners),
+        };
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown error';
       console.error('[GraviScan IPC] Failed to prepare scan:', msg);

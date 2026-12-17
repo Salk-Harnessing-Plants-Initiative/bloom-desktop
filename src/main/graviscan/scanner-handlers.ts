@@ -8,7 +8,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { PrismaClient } from '@prisma/client';
-import { detectEpsonScanners, buildSaneName } from '../lsusb-detection';
+import { detectEpsonScannersAsync, buildSaneName } from '../lsusb-detection';
 import { matchDetectedByPort } from './scanner-usb-refresh';
 import type { ScanCoordinatorLike } from './session-handlers';
 import {
@@ -229,7 +229,7 @@ export async function runStartupScannerValidation(
     if (mockEnabled) {
       detectedScanners = buildMockScanners(dbScanners);
     } else {
-      const lsusbResult = detectEpsonScanners();
+      const lsusbResult = await detectEpsonScannersAsync();
 
       if (!lsusbResult.success) {
         sessionValidation.isValidating = false;
@@ -325,7 +325,7 @@ export async function detectScanners(db: PrismaClient) {
     }
 
     // Real mode: detect via lsusb
-    const lsusbResult = detectEpsonScanners();
+    const lsusbResult = await detectEpsonScannersAsync();
 
     if (!lsusbResult.success) {
       return {
@@ -511,7 +511,7 @@ export async function saveScannersToDB(
       .filter((p): p is string => typeof p === 'string' && p.length > 0);
     // A payload in which NO entry carries a usable usb_port is the signature
     // of an unavailable USB topology query, not of every scanner having been
-    // unplugged — `detectEpsonScanners` reports an empty port for all of them
+    // unplugged — `detectEpsonScannersAsync` reports an empty port for all of them
     // when `lsusb -t` fails. Disabling on that signal would disable the whole
     // fleet on evidence that says nothing about whether the scanners are
     // present. (The genuinely-all-unplugged case yields an empty `scanners`
@@ -640,7 +640,7 @@ export async function validateConfig(db: PrismaClient) {
         sane_name: `epkowa:interpreter:${String(s.usb_bus || 1).padStart(3, '0')}:${String(s.usb_device || i + 1).padStart(3, '0')}`,
       }));
     } else {
-      const lsusbResult = detectEpsonScanners();
+      const lsusbResult = await detectEpsonScannersAsync();
 
       if (!lsusbResult.success) {
         return {
@@ -793,7 +793,7 @@ export async function resetUsb(
         sane_name: `epkowa:interpreter:001:${String(i + 1).padStart(3, '0')}`,
       }));
     } else {
-      const lsusbResult = detectEpsonScanners();
+      const lsusbResult = await detectEpsonScannersAsync();
       if (!lsusbResult.success) {
         return {
           success: false,

@@ -8,17 +8,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 // gets a REAL implementation rather than a `vi.fn()` because assertions
 // elsewhere check its output.
 vi.mock('../../../src/main/lsusb-detection', () => ({
-  detectEpsonScanners: vi.fn(),
   detectEpsonScannersAsync: vi.fn(),
   buildSaneName: (bus: number, device: number) =>
     `epkowa:interpreter:${String(bus).padStart(3, '0')}:${String(device).padStart(3, '0')}`,
 }));
 
-import { detectEpsonScanners } from '../../../src/main/lsusb-detection';
+import { detectEpsonScannersAsync } from '../../../src/main/lsusb-detection';
 import { resetUsb } from '../../../src/main/graviscan/scanner-handlers';
 import type { DetectedScanner } from '../../../src/types/graviscan';
 
-const mockDetect = vi.mocked(detectEpsonScanners);
+// Detection is async only: a blocking `lsusb` froze the app (#509).
+const mockDetect = vi.mocked(detectEpsonScannersAsync);
 
 function createMockDb() {
   return {
@@ -99,7 +99,7 @@ describe('resetUsb', () => {
       MOCK_SAVED_SCANNER_1,
       MOCK_SAVED_SCANNER_2,
     ]);
-    mockDetect.mockReturnValue({
+    mockDetect.mockResolvedValue({
       success: true,
       scanners: [MOCK_DETECTED_1, MOCK_DETECTED_2],
       count: 2,
@@ -140,7 +140,7 @@ describe('resetUsb', () => {
       MOCK_SAVED_SCANNER_2,
     ]);
     // Only scanner 1 is detected after replug; scanner 2's port vanished.
-    mockDetect.mockReturnValue({
+    mockDetect.mockResolvedValue({
       success: true,
       scanners: [MOCK_DETECTED_1],
       count: 1,
@@ -169,7 +169,7 @@ describe('resetUsb', () => {
 
   it('skips shutdown/initialize when coordinator is null but still runs the DB-clear/redetect/match steps', async () => {
     db.graviScanner.findMany.mockResolvedValue([MOCK_SAVED_SCANNER_1]);
-    mockDetect.mockReturnValue({
+    mockDetect.mockResolvedValue({
       success: true,
       scanners: [MOCK_DETECTED_1],
       count: 1,
@@ -190,7 +190,7 @@ describe('resetUsb', () => {
 
   it('returns gracefully without throwing when detection fails', async () => {
     db.graviScanner.findMany.mockResolvedValue([MOCK_SAVED_SCANNER_1]);
-    mockDetect.mockReturnValue({
+    mockDetect.mockResolvedValue({
       success: false,
       error: 'lsusb not found',
       scanners: [],
@@ -214,7 +214,7 @@ describe('resetUsb', () => {
     // detection pass per scanner moments after the first — and give each row
     // a different view of the bus. Only retry and session-start attach one.
     db.graviScanner.findMany.mockResolvedValue([MOCK_SAVED_SCANNER_1]);
-    mockDetect.mockReturnValue({
+    mockDetect.mockResolvedValue({
       success: true,
       scanners: [MOCK_DETECTED_1],
       count: 1,
@@ -250,7 +250,7 @@ describe('resetUsb', () => {
       scanner_id: 'second',
       usb_device: 9,
     };
-    mockDetect.mockReturnValue({
+    mockDetect.mockResolvedValue({
       success: true,
       scanners: [first, second],
       count: 2,

@@ -10,6 +10,7 @@
  */
 import * as path from 'path';
 import type { GridMode, PlateConfig } from '../../types/graviscan';
+import { buildSaneName } from '../lsusb-detection';
 import { resolveContainedPathAllowingMissing } from './path-containment';
 import {
   buildScanFileName,
@@ -99,6 +100,49 @@ export type StartScanPlan =
       sessionDir: string;
     }
   | { ok: false; error: string };
+
+/** The scanner lookup `fillSavedSaneNames` needs. */
+export interface SavedAddressLookupLike {
+  graviScanner: {
+    findMany(args: {
+      where: { id: { in: string[] } };
+      select: { id: true; usb_bus: true; usb_device: true };
+    }): Promise<
+      { id: string; usb_bus: number | null; usb_device: number | null }[]
+    >;
+  };
+}
+
+/**
+ * Fill each empty `saneName` from the scanner's saved USB address.
+ *
+ * The Capture Scan page runs no USB check (it froze the app, #509), so Start
+ * Scan and Test Scan send `saneName: ''`. The spawn-time lookup (#382) then
+ * replaces this name with the live one, and falls back to it if the lookup
+ * fails. A scanner with no saved address, or no row, keeps `''`. Names the
+ * page did send are kept. Returns new objects; reads the database once, and
+ * not at all when no name is empty.
+ */
+export async function fillSavedSaneNames<
+  T extends { scannerId: string; saneName: string },
+>(db: SavedAddressLookupLike, scanners: T[]): Promise<T[]> {
+  const unnamed = scanners.filter((s) => !s.saneName).map((s) => s.scannerId);
+  if (unnamed.length === 0) return scanners.map((s) => ({ ...s }));
+
+  const rows = await db.graviScanner.findMany({
+    where: { id: { in: unnamed } },
+    select: { id: true, usb_bus: true, usb_device: true },
+  });
+  const saved = new Map<string, string>();
+  for (const r of rows) {
+    if (r.usb_bus != null && r.usb_device != null) {
+      saved.set(r.id, buildSaneName(r.usb_bus, r.usb_device));
+    }
+  }
+  return scanners.map((s) =>
+    s.saneName ? { ...s } : { ...s, saneName: saved.get(s.scannerId) ?? '' }
+  );
+}
 
 export interface StartScanPathDeps {
   db: StartScanLookupLike;
