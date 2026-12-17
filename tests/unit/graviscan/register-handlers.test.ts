@@ -28,12 +28,19 @@ vi.mock('../../../src/main/graviscan/scanner-upsert', () => ({
   stopWorkersForDisabledScanners: vi.fn().mockResolvedValue(undefined),
 }));
 
+// Wholesale mock: `register-handlers` sees none of the real module, which
+// is exactly why the "supplies startScan a saneName resolver factory" test
+// below asserts the wiring directly — a signature change here is otherwise
+// invisible to every test in this file.
 vi.mock('../../../src/main/graviscan/session-handlers', () => ({
   startScan: vi.fn().mockResolvedValue({ success: true }),
   getScanStatus: vi.fn().mockReturnValue(null),
   markJobRecorded: vi.fn(),
   cancelScan: vi.fn().mockResolvedValue({ success: true }),
   retryScanner: vi.fn().mockResolvedValue({ success: true }),
+  makeSaneNameResolver: vi
+    .fn()
+    .mockImplementation(() => async () => 'epkowa:interpreter:001:008'),
 }));
 
 vi.mock('../../../src/main/graviscan/image-handlers', () => ({
@@ -52,6 +59,10 @@ vi.mock('../../../src/main/graviscan/image-handlers', () => ({
 vi.mock('../../../src/main/graviscan/start-scan-paths', () => ({
   buildStartScanPlan: vi.fn(),
   buildTestScanPlan: vi.fn(),
+  // Pass-through by default; the device-name tests below override it.
+  fillSavedSaneNames: vi.fn(
+    async (_db: unknown, scanners: unknown) => scanners
+  ),
 }));
 
 vi.mock('../../../src/main/graviscan/verify-plates', () => ({
@@ -242,6 +253,32 @@ describe('registerGraviScanHandlers', () => {
       const params = { scannerOrder: [], scanners: [], metadata: {} };
       await mockIpcMain._invoke('graviscan:start-scan', params);
       expect(sessionHandlers.startScan).toHaveBeenCalled();
+    });
+
+    it('graviscan:start-scan supplies startScan a saneName resolver factory', async () => {
+      // This file mocks `session-handlers` wholesale, so a change to
+      // `startScan`'s signature is invisible here — which is exactly why
+      // this assertion has to exist. `register-handlers` is the layer that
+      // holds `db`, so it is the layer that can build a resolver; if it
+      // silently stops passing one, session-start goes back to spawning on
+      // a page-mount-old address (#182) with every other test still green.
+      vi.mocked(startScanPaths.buildStartScanPlan).mockResolvedValueOnce({
+        ok: true,
+        scanners: [],
+        outputPaths: {},
+        sessionDir: '/x',
+      });
+      const params = { scannerOrder: [], scanners: [], metadata: {} };
+      await mockIpcMain._invoke('graviscan:start-scan', params);
+
+      const call = vi.mocked(sessionHandlers.startScan).mock.calls[0];
+      expect(typeof call[4]).toBe('function');
+
+      // And the factory it supplies produces a working resolver.
+      const resolver = (call[4] as (id: string) => () => Promise<string>)(
+        'sc-1'
+      );
+      expect(typeof resolver).toBe('function');
     });
 
     it('graviscan:get-scan-status delegates to getScanStatus', async () => {
@@ -1156,6 +1193,70 @@ describe('registerGraviScanHandlers', () => {
         success: true,
         data: { success: true, outputPaths },
       });
+    });
+
+    // The page sends `saneName: ''` now that it runs no USB check on load
+    // (#509). The main process fills it from the saved address before
+    // starting, for Start Scan and Test Scan alike.
+    it('fills empty device names from the saved address before starting', async () => {
+      vi.mocked(startScanPaths.buildStartScanPlan).mockResolvedValueOnce({
+        ok: true,
+        scanners: [{ scannerId: 'sc-1', saneName: '', plates: [builtPlate] }],
+        outputPaths: { 'sc-1:00': plannedPath },
+        sessionDir: '/x',
+      });
+      vi.mocked(startScanPaths.fillSavedSaneNames).mockResolvedValueOnce([
+        {
+          scannerId: 'sc-1',
+          saneName: 'epkowa:interpreter:001:007',
+          plates: [builtPlate],
+        },
+      ]);
+
+      await mockIpcMain._invoke('graviscan:start-scan', request);
+
+      expect(startScanPaths.fillSavedSaneNames).toHaveBeenCalledWith(mockDb, [
+        { scannerId: 'sc-1', saneName: '', plates: [builtPlate] },
+      ]);
+      const call = vi.mocked(sessionHandlers.startScan).mock.calls[0];
+      expect(call[1].scanners).toEqual([
+        {
+          scannerId: 'sc-1',
+          saneName: 'epkowa:interpreter:001:007',
+          plates: [builtPlate],
+        },
+      ]);
+    });
+
+    it('fills empty device names for a test scan, and falls back to the saved name', async () => {
+      vi.mocked(startScanPaths.buildTestScanPlan).mockResolvedValueOnce({
+        ok: true,
+        scanners: [{ scannerId: 'sc-1', saneName: '', plates: [builtPlate] }],
+        outputPaths: { 'sc-1:00': plannedPath },
+        sessionDir: '/x',
+      });
+      vi.mocked(startScanPaths.fillSavedSaneNames).mockResolvedValueOnce([
+        {
+          scannerId: 'sc-1',
+          saneName: 'epkowa:interpreter:001:007',
+          plates: [builtPlate],
+        },
+      ]);
+
+      await mockIpcMain._invoke('graviscan:start-scan', {
+        test: true,
+        scanners: [{ ...request.scanners[0], saneName: '' }],
+      });
+
+      const call = vi.mocked(sessionHandlers.startScan).mock.calls[0];
+      expect(call[1].scanners[0].saneName).toBe('epkowa:interpreter:001:007');
+      // #382's spawn-time lookup falls back to the filled name.
+      (call[4] as (id: string) => unknown)('sc-1');
+      expect(sessionHandlers.makeSaneNameResolver).toHaveBeenCalledWith(
+        mockDb,
+        'sc-1',
+        'epkowa:interpreter:001:007'
+      );
     });
 
     it('does not start anything when the plan is refused', async () => {

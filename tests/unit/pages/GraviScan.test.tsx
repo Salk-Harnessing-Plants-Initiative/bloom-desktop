@@ -217,6 +217,21 @@ describe('GraviScan screen composition', () => {
     expect(call.waveNumber).toBe(2);
   });
 
+  // Loading the page ran `lsusb` in the main process, freezing the app for
+  // up to ~10s (#509). The page needs no device names any more.
+  it('runs no USB check when the page loads', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const win = global.window as any;
+    render(<GraviScan />);
+    await waitFor(() =>
+      expect(win.electron.gravi.getConfig).toHaveBeenCalled()
+    );
+
+    expect(win.electron.gravi.detectScanners).not.toHaveBeenCalled();
+    const call = useScanSessionSpy.mock.calls[0][0] as Record<string, unknown>;
+    expect(call).not.toHaveProperty('saneNames');
+  });
+
   it('renders the suggested-next-wave hint from useWaveNumber', () => {
     render(<GraviScan />);
     expect(screen.getByText(/suggested next wave: 3/i)).toBeInTheDocument();

@@ -5,7 +5,6 @@ import { unwrapGraviResult } from '../utils/graviIpc';
 export interface UseTestScanParams {
   scannerIds: string[];
   gridModes: Record<string, GridMode>;
-  saneNames: Record<string, string>;
 }
 
 export interface TestScanResult {
@@ -45,7 +44,7 @@ function resolveImagePath(event: Record<string, unknown>): string {
  * capture session's own `pendingJobs`/`currentCycle`/etc.
  */
 export function useTestScan(params: UseTestScanParams): UseTestScanResult {
-  const { scannerIds, gridModes, saneNames } = params;
+  const { scannerIds, gridModes } = params;
 
   const [isTesting, setIsTesting] = useState(false);
   const [testResults, setTestResults] = useState<
@@ -105,7 +104,8 @@ export function useTestScan(params: UseTestScanParams): UseTestScanResult {
         const plateIndices = createPlateAssignments(gridModes[scannerId]);
         return {
           scannerId,
-          saneName: saneNames[scannerId] ?? '',
+          // Filled by the main process: the page runs no USB check (#509).
+          saneName: '',
           plates: plateIndices.map((p) => ({
             plate_index: p.plateIndex,
             grid_mode: gridModes[scannerId],
@@ -182,7 +182,7 @@ export function useTestScan(params: UseTestScanParams): UseTestScanResult {
       setIsTesting(false);
       isRunningRef.current = false;
     }
-  }, [scannerIds, gridModes, saneNames, checkDone]);
+  }, [scannerIds, gridModes, checkDone]);
 
   return { isTesting, testResults, error, testAllScanners };
 }

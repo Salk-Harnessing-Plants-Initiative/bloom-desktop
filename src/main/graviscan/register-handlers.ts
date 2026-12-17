@@ -23,7 +23,11 @@ import * as imageHandlers from './image-handlers';
 import * as scannerUpsert from './scanner-upsert';
 import * as verifyPlatesHandlers from './verify-plates';
 import * as excelParser from './excel-parser';
-import { buildStartScanPlan, buildTestScanPlan } from './start-scan-paths';
+import {
+  buildStartScanPlan,
+  buildTestScanPlan,
+  fillSavedSaneNames,
+} from './start-scan-paths';
 import type { SessionFns, ScanCoordinatorLike } from './session-handlers';
 import type { VerifyPlateInput, VerifyProgressEvent } from './verify-plates';
 import { isValidWaveNumber } from '../database-handlers';
@@ -315,6 +319,15 @@ export function registerGraviScanHandlers(
               },
               params
             );
+      // The page sends no device names: it runs no USB check on load
+      // (#509). Fill them from each scanner's saved address; the resolver
+      // below looks up the live name and falls back to this one.
+      if (plan.ok) {
+        plan = {
+          ...plan,
+          scanners: await fillSavedSaneNames(db, plan.scanners),
+        };
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown error';
       console.error('[GraviScan IPC] Failed to prepare scan:', msg);
@@ -343,16 +356,39 @@ export function registerGraviScanHandlers(
       }
     }
     const result = await wrapHandler(() =>
-      sessionHandlers.startScan(coordinator, params, sessionFns, (error) => {
-        const win = getMainWindow();
-        if (win && !win.isDestroyed()) {
-          win.webContents.send('graviscan:scan-error', {
-            scannerId: null,
-            plateIndex: null,
-            error,
-          });
-        }
-      })
+      sessionHandlers.startScan(
+        coordinator,
+        params,
+        sessionFns,
+        (error) => {
+          const win = getMainWindow();
+          if (win && !win.isDestroyed()) {
+            win.webContents.send('graviscan:scan-error', {
+              scannerId: null,
+              plateIndex: null,
+              error,
+            });
+          }
+        },
+        // Supplied here, not built inside `startScan`, because this layer
+        // is the one holding `db` — `session-handlers.ts` deliberately
+        // carries almost no DB dependency, and threading a handle into the
+        // main session entry point to fix an address would be a much larger
+        // intrusion than the retry path's.
+        //
+        // Without this, a session started after a power-cycle spawns on the
+        // `saneNames` map `GraviScan.tsx` fetched once at page mount, and
+        // fails with the same "Failed to open device" #182 produces on the
+        // retry button (design.md Decision 3, path 2 of 3).
+        (scannerId: string) =>
+          sessionHandlers.makeSaneNameResolver(
+            db,
+            scannerId,
+            params.scanners.find(
+              (s: { scannerId: string }) => s.scannerId === scannerId
+            )?.saneName ?? ''
+          )
+      )
     )();
     // The renderer tracks each job by the path built above.
     if (result.success && result.data.success) {
