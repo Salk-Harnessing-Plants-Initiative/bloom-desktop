@@ -13,6 +13,7 @@ import {
   fireEvent,
   act,
   waitFor,
+  within,
 } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
@@ -215,7 +216,28 @@ describe('ExperimentDetail', () => {
     renderPage();
     await screen.findAllByTestId('image-row');
 
-    expect(screen.getAllByText('Needs Review')).toHaveLength(10);
+    const rows = screen.getAllByTestId('image-row');
+    for (const row of rows) {
+      expect(within(row).getByText('Needs Review')).toBeInTheDocument();
+    }
+  });
+
+  it('marks the experiment as needing review in the header, from the plates it already has', async () => {
+    renderPage();
+    const heading = await screen.findByRole('heading', { name: /GA-Root/ });
+
+    expect(within(heading).getByText('Needs Review')).toBeInTheDocument();
+  });
+
+  it('shows no review mark in the header when no plate needs review', async () => {
+    getExperimentDetail.mockResolvedValue({
+      success: true,
+      data: { ...HEADER, verificationStatusMap: { 'sc-1:00': 'unreadable' } },
+    });
+    renderPage();
+    const heading = await screen.findByRole('heading', { name: /GA-Root/ });
+
+    expect(within(heading).queryByText('Needs Review')).toBeNull();
   });
 
   it('loads a preview only when a row is expanded, and closes it on page change', async () => {

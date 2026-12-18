@@ -445,6 +445,14 @@ export function BrowseGraviScans() {
                   <span className="text-gray-600">
                     {wave.scientistName ?? '—'}
                   </span>
+                  {wave.needsReview && (
+                    <span
+                      className="ml-2 text-xs font-medium text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded"
+                      title="A plate's QR check in this experiment needs manual review"
+                    >
+                      Needs Review
+                    </span>
+                  )}
                 </p>
                 <p className="text-xs text-gray-400 mt-0.5">
                   Last scanned {formatScanDate(wave.lastScannedAt)}

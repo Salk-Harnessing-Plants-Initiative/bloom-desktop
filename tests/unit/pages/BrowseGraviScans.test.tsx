@@ -13,6 +13,7 @@ import {
   fireEvent,
   act,
   waitFor,
+  within,
 } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
@@ -29,6 +30,7 @@ function wave(i: number, overrides: Partial<WaveRow> = {}): WaveRow {
     scientistName: 'Dr Lee',
     waveNumber: i,
     lastScannedAt: new Date(2026, 11, 1 + i).toISOString(),
+    needsReview: false,
     ...overrides,
   };
 }
@@ -126,6 +128,25 @@ describe('BrowseGraviScans', () => {
       'Wave 10 · MaxTrial2 · Dr Lee',
       'Wave 0 · Rice · —',
     ]);
+  });
+
+  it('marks only the waves of an experiment that needs review', async () => {
+    browseWaves.mockResolvedValue({
+      success: true,
+      data: {
+        waves: [
+          wave(2, { experimentName: 'Flagged', needsReview: true }),
+          wave(1, { experimentName: 'Clean' }),
+        ],
+        total: 2,
+        page: 0,
+      },
+    });
+    renderPage();
+    const rows = await screen.findAllByTestId('wave-row');
+
+    expect(within(rows[0]).getByText('Needs Review')).toBeInTheDocument();
+    expect(within(rows[1]).queryByText('Needs Review')).toBeNull();
   });
 
   it('has no upload-status filter', async () => {

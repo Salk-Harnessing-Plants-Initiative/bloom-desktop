@@ -26,7 +26,12 @@ import type {
 
 type Db = Pick<
   PrismaClient,
-  '$queryRaw' | 'experiment' | 'graviScan' | 'graviScanner' | 'graviScanSession'
+  | '$queryRaw'
+  | 'experiment'
+  | 'graviScan'
+  | 'graviScanner'
+  | 'graviScanSession'
+  | 'graviScanPlateAssignment'
 >;
 
 /** A whole number of 0 or more within [0, lastPage]; anything else gives 0. */
@@ -144,6 +149,7 @@ export async function browseWaves(
       scientistName: session.experiment.scientist?.name ?? null,
       waveNumber,
       lastScannedAt: session.started_at.toISOString(),
+      needsReview: false,
       time,
     });
   }
@@ -157,18 +163,44 @@ export async function browseWaves(
   const total = sorted.length;
   const page = clampPage(params.page, total, BROWSE_WAVES_PAGE_SIZE);
   const start = page * BROWSE_WAVES_PAGE_SIZE;
+  const pageRows = sorted.slice(start, start + BROWSE_WAVES_PAGE_SIZE);
+  const flagged = await experimentsNeedingReview(
+    db,
+    pageRows.map((row) => row.experimentId)
+  );
 
   return {
-    waves: sorted.slice(start, start + BROWSE_WAVES_PAGE_SIZE).map((row) => ({
+    waves: pageRows.map((row) => ({
       experimentId: row.experimentId,
       experimentName: row.experimentName,
       scientistName: row.scientistName,
       waveNumber: row.waveNumber,
       lastScannedAt: row.lastScannedAt,
+      needsReview: flagged.has(row.experimentId),
     })),
     total,
     page,
   };
+}
+
+/**
+ * Which of these experiments have a plate whose QR check needs review. Reads
+ * plate assignments (one row per plate), never scans or images.
+ */
+async function experimentsNeedingReview(
+  db: Db,
+  experimentIds: string[]
+): Promise<Set<string>> {
+  if (experimentIds.length === 0) return new Set();
+  const rows = await db.graviScanPlateAssignment.findMany({
+    where: {
+      experiment_id: { in: [...new Set(experimentIds)] },
+      verification_status: 'needs_review',
+    },
+    select: { experiment_id: true },
+    distinct: ['experiment_id'],
+  });
+  return new Set(rows.map((row) => row.experiment_id));
 }
 
 /** "Scanner N" from `_S<N>_` in a file name, as the image paths are named. */

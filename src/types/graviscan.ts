@@ -198,6 +198,11 @@ export interface WaveRow {
   waveNumber: number;
   /** Start of the wave's newest scan session (ISO). */
   lastScannedAt: string;
+  /**
+   * The experiment has a plate whose QR check needs review. Plates belong to
+   * the experiment, not a wave, so every wave of it shows this.
+   */
+  needsReview: boolean;
 }
 
 export interface BrowseWavesFilters {

@@ -352,6 +352,9 @@ export function ExperimentDetail() {
     experiment.verificationStatusMap[`${img.scannerId}:${img.plateIndex}`] ||
     'pending';
   const filtered = selectedScanner !== null || selectedWave !== null;
+  const needsReview = Object.values(experiment.verificationStatusMap).includes(
+    'needs_review'
+  );
 
   return (
     <div className="p-6 max-w-7xl mx-auto">
@@ -359,8 +362,16 @@ export function ExperimentDetail() {
       <div className="flex items-start justify-between mb-6">
         <div>
           {backButton}
-          <h1 className="text-2xl font-bold text-gray-900">
+          <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
             {experiment.name}
+            {needsReview && (
+              <span
+                className="text-xs font-medium text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded"
+                title="A plate's QR check in this experiment needs manual review"
+              >
+                Needs Review
+              </span>
+            )}
           </h1>
         </div>
       </div>

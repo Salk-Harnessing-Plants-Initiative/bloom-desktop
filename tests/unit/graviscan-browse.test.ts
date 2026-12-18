@@ -261,7 +261,55 @@ describe('browseWaves', () => {
         scientistName: null,
         waveNumber: 3,
         lastScannedAt: new Date(T0).toISOString(),
+        needsReview: false,
       },
+    ]);
+  });
+
+  it('flags every wave of an experiment with a plate that needs review, and only that', async () => {
+    const scanner = await addScanner('Epson');
+    const flagged = await addExperiment('Flagged');
+    const unreadable = await addExperiment('Unreadable');
+    const clean = await addExperiment('Clean');
+    for (const [i, exp] of [flagged, unreadable, clean].entries()) {
+      for (const wave of [1, 2]) {
+        await addSession(exp.id, {
+          wave,
+          startedAt: T0 + i * DAY + wave,
+          scans: 1,
+          scanners: [{ id: scanner.id, slot: 1 }],
+        });
+      }
+    }
+    const plates: Array<[string, string, string]> = [
+      [flagged.id, '00', 'verified'],
+      [flagged.id, '01', 'needs_review'],
+      [unreadable.id, '00', 'unreadable'],
+      [clean.id, '00', 'verified'],
+    ];
+    for (const [experimentId, plate, status] of plates) {
+      await db.graviScanPlateAssignment.create({
+        data: {
+          experiment_id: experimentId,
+          scanner_id: scanner.id,
+          plate_index: plate,
+          verification_status: status,
+        },
+      });
+    }
+
+    const result = await browseWaves(db);
+
+    const flags = result.waves.map(
+      (w) => `${w.experimentName} ${w.waveNumber}: ${w.needsReview}`
+    );
+    expect(flags.sort()).toEqual([
+      'Clean 1: false',
+      'Clean 2: false',
+      'Flagged 1: true',
+      'Flagged 2: true',
+      'Unreadable 1: false',
+      'Unreadable 2: false',
     ]);
   });
 
