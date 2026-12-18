@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * Tests for GraviScan Browse Scans queries, against a real, migrated SQLite
+ * Tests for GraviScan Browse Scans queries, against a real SQLite
  * database.
  *
  * The list is waves, newest first, read from scan sessions. An experiment's
@@ -11,7 +11,13 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
-import { createTestDatabase, type TestDatabase } from './helpers/test-database';
+import * as fs from 'fs';
+import * as path from 'path';
+import {
+  appStyleStatements,
+  createTestDatabase,
+  type TestDatabase,
+} from './helpers/test-database';
 import {
   browseWaves,
   getExperimentDetail,
@@ -619,5 +625,28 @@ describe('listExperimentImages', () => {
     expect(details).toContain(
       'GraviScan_experiment_id_cycle_number_scanner_id_plate_index_idx'
     );
+  });
+
+  it('adds that index through its migration, split the way the app splits it', async () => {
+    const name =
+      'GraviScan_experiment_id_cycle_number_scanner_id_plate_index_idx';
+    // The test database is built from the schema, so start without the index.
+    await db.$executeRawUnsafe(`DROP INDEX "${name}"`);
+
+    const sql = fs.readFileSync(
+      path.join(
+        __dirname,
+        '../../prisma/migrations/20261218000000_add_graviscan_experiment_order_index/migration.sql'
+      ),
+      'utf-8'
+    );
+    const statements = appStyleStatements(sql);
+    expect(statements).toHaveLength(1);
+    for (const stmt of statements) await db.$executeRawUnsafe(stmt);
+
+    const indexes = await db.$queryRaw<Array<{ name: string }>>`
+      SELECT name FROM sqlite_master WHERE type = 'index' AND name = ${name}
+    `;
+    expect(indexes).toHaveLength(1);
   });
 });
