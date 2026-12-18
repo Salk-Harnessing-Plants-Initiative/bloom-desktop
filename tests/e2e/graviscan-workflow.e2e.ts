@@ -140,9 +140,10 @@ test.describe.serial('GraviScan Workflow', () => {
 
     // No scanners yet: Capture Scan points to Configure Scanner, where
     // scanners are detected.
-    await expect(window.locator('text=No scanners configured')).toBeVisible({
-      timeout: 5000,
-    });
+    // Exact text: the page also has a "No Scanners Configured" heading.
+    await expect(
+      window.getByText('No scanners configured', { exact: true })
+    ).toBeVisible({ timeout: 5000 });
   });
 
   // =========================================================================
