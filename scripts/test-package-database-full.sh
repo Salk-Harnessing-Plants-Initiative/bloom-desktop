@@ -165,8 +165,16 @@ done
 
 # Whether the app was still running, or had already exited, says whether
 # it hung or crashed.
+SAMPLE_FILE="/tmp/bloom-package-test-sample.txt"
 if kill -0 $APP_PID 2>/dev/null; then
   APP_STATE="still running"
+  if [ "$INITIALIZED" != true ] && [ "$PLATFORM" = "Darwin" ]; then
+    # Record what each thread of the hung app is doing.
+    sample $APP_PID 5 -file "$SAMPLE_FILE" >/dev/null 2>&1 || true
+    # Electron's helper processes, and any dialog it opened.
+    ps -ax -o pid,ppid,stat,etime,command | grep -i "bloom" | grep -v grep \
+      > /tmp/bloom-package-test-ps.txt || true
+  fi
 else
   APP_STATE="already exited"
 fi
@@ -191,6 +199,19 @@ if [ "$INITIALIZED" != true ]; then
   echo "------------------------"
   cat "$LOG_FILE"
   echo ""
+  if [ -s /tmp/bloom-package-test-ps.txt ]; then
+    echo "App processes at the timeout:"
+    echo "------------------------"
+    cat /tmp/bloom-package-test-ps.txt
+    echo ""
+  fi
+  if [ -s "$SAMPLE_FILE" ]; then
+    # The main thread's stack shows where the app is waiting.
+    echo "Where the app was waiting (macOS sample, main thread first):"
+    echo "------------------------"
+    head -150 "$SAMPLE_FILE"
+    echo ""
+  fi
   if [ "$PLATFORM" = "Darwin" ]; then
     # A crash leaves a report here; show the start of the newest one.
     REPORT=$(ls -t "$HOME/Library/Logs/DiagnosticReports/"*Bloom* 2>/dev/null | head -1 || true)
