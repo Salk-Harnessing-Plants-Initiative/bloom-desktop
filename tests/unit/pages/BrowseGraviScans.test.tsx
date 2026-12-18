@@ -18,10 +18,18 @@ import {
 import '@testing-library/jest-dom';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { BrowseGraviScans } from '../../../src/renderer/BrowseGraviScans';
-import type { WaveRow } from '../../../src/types/graviscan';
+import type { DownloadProgress, WaveRow } from '../../../src/types/graviscan';
 
 const browseWaves = vi.fn();
 const downloadImages = vi.fn();
+const getScanStatus = vi.fn();
+let emitProgress: (progress: DownloadProgress) => void = () => {};
+const onDownloadProgress = vi.fn(
+  (callback: (progress: DownloadProgress) => void) => {
+    emitProgress = callback;
+    return () => {};
+  }
+);
 
 function wave(i: number, overrides: Partial<WaveRow> = {}): WaveRow {
   return {
@@ -79,12 +87,15 @@ beforeEach(() => {
   downloadImages.mockReset();
   downloadImages.mockResolvedValue({ copied: 4, total: 4, savedTo: '/tmp/x' });
   vi.spyOn(window, 'alert').mockImplementation(() => {});
+  getScanStatus.mockReset();
+  getScanStatus.mockResolvedValue({ isActive: false });
   Object.defineProperty(window, 'electron', {
     value: {
       database: { graviscans: { browseWaves } },
       graviscan: {
         downloadImages,
-        getScanStatus: vi.fn().mockResolvedValue({ isActive: false }),
+        getScanStatus,
+        onDownloadProgress,
         onUploadProgress: () => () => {},
         onBoxBackupProgress: () => () => {},
         uploadAllScans: vi.fn(),
@@ -180,6 +191,65 @@ describe('BrowseGraviScans', () => {
         waveNumber: 1,
       })
     );
+  });
+
+  it("disables a row's Download while its download runs", async () => {
+    let finish!: (value: unknown) => void;
+    downloadImages.mockReturnValue(
+      new Promise((resolve) => (finish = resolve))
+    );
+    renderPage();
+    await screen.findAllByTestId('wave-row');
+
+    fireEvent.click(screen.getAllByText('Download')[1]);
+
+    const buttons = screen.getAllByRole('button', { name: 'Download' });
+    expect(buttons[1]).toBeDisabled();
+    expect(buttons[0]).toBeEnabled();
+    await act(async () =>
+      finish({ success: true, total: 1, copied: 1, errors: [] })
+    );
+    expect(
+      screen.getAllByRole('button', { name: 'Download' })[1]
+    ).toBeEnabled();
+  });
+
+  it('disables Download while a scan is in progress', async () => {
+    getScanStatus.mockResolvedValue({ isActive: true });
+    renderPage();
+    await screen.findAllByTestId('wave-row');
+
+    await waitFor(() => {
+      for (const button of screen.getAllByRole('button', {
+        name: 'Download',
+      })) {
+        expect(button).toBeDisabled();
+      }
+    });
+  });
+
+  it('shows a progress bar for each download copying now', async () => {
+    renderPage();
+    await screen.findAllByTestId('wave-row');
+
+    act(() =>
+      emitProgress({
+        experimentId: 'exp-1',
+        experimentName: 'Exp 1',
+        waveNumber: 1,
+        filesDone: 430,
+        filesTotal: 1720,
+        bytesDone: 21.5e9,
+        bytesTotal: 86e9,
+      })
+    );
+
+    expect(
+      screen.getByRole('progressbar', { name: 'Downloading Exp 1, wave 1' })
+    ).toHaveAttribute('aria-valuenow', '25');
+    expect(
+      screen.getAllByRole('button', { name: 'Download' })[1]
+    ).toBeDisabled();
   });
 
   it('asks for the page clicked', async () => {

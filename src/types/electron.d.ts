@@ -54,6 +54,9 @@ import {
   ExperimentDetailHeader,
   ExperimentImagesQuery,
   ExperimentImagesResult,
+  DownloadImagesParams,
+  DownloadImagesResult,
+  DownloadProgress,
 } from './graviscan';
 import { UploadResult } from '../main/image-uploader';
 
@@ -1083,17 +1086,17 @@ export interface GraviScanAPI {
   /**
    * Download experiment images to a local folder
    */
-  downloadImages: (params: {
-    experimentId: string;
-    experimentName: string;
-    waveNumber?: number;
-  }) => Promise<{
-    success: boolean;
-    total: number;
-    copied: number;
-    errors: string[];
-    savedTo?: string;
-  }>;
+  downloadImages: (
+    params: DownloadImagesParams
+  ) => Promise<DownloadImagesResult>;
+
+  /**
+   * Register callback for image download progress events. Returns a function
+   * that removes the listener.
+   */
+  onDownloadProgress: (
+    callback: (progress: DownloadProgress) => void
+  ) => () => void;
 }
 
 /**

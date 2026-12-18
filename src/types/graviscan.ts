@@ -472,3 +472,44 @@ export interface ResetUsbResult {
   scanners: { id: string; status: 'ready' | 'disconnected' | 'error' }[];
   error?: string;
 }
+
+// =============================================================================
+// Image download (graviscan:download-images)
+// =============================================================================
+
+export interface DownloadImagesParams {
+  experimentId: string;
+  experimentName: string;
+  /** One wave; every wave when left out. */
+  waveNumber?: number;
+}
+
+/** Why a download was refused before anything was written. */
+export type DownloadRefusalReason =
+  | 'not-enough-space'
+  | 'scan-in-progress'
+  | 'already-downloading';
+
+export interface DownloadImagesResult {
+  success: boolean;
+  /** Files the download tried to copy. */
+  total: number;
+  copied: number;
+  errors: string[];
+  savedTo?: string;
+  reason?: DownloadRefusalReason;
+  /** For 'not-enough-space': bytes the files need, and bytes usable now. */
+  neededBytes?: number;
+  freeBytes?: number;
+}
+
+/** Sent on graviscan:download-progress while files are copied. */
+export interface DownloadProgress {
+  experimentId: string;
+  experimentName: string;
+  waveNumber?: number;
+  filesDone: number;
+  filesTotal: number;
+  bytesDone: number;
+  bytesTotal: number;
+}

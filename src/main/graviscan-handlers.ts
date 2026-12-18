@@ -30,8 +30,10 @@ import { getScanSession, setScanSession, markScanJobRecorded } from './main';
 import { uploadAllPendingScans } from './graviscan-upload';
 import { runBoxBackup } from './box-backup';
 import { readQrCodes } from './qr-reader';
+import { downloadExperimentImages } from './graviscan-download';
 import type {
   DetectedScanner,
+  DownloadImagesParams,
   GraviConfig,
   GraviConfigInput,
   GraviScanner,
@@ -1905,253 +1907,39 @@ export function registerGraviscanHandlers(
   // Download Experiment Images
   // ============================================
 
+  // One download per experiment at a time; see graviscan-download.ts.
+  const downloadsInFlight = new Set<string>();
+
   ipcMain.handle(
     'graviscan:download-images',
-    async (
-      _event,
-      params: {
-        experimentId: string;
-        experimentName: string;
-        waveNumber?: number;
-      }
-    ) => {
+    async (_event, params: DownloadImagesParams) => {
       try {
         const mainWindow = getMainWindow?.();
-
-        // Save directly to the user's Downloads folder. No picker dialog —
-        // one-click download. The renderer surfaces the final path in its
-        // success message.
-        const downloadsDir = app.getPath('downloads');
-        const expDir = path.join(downloadsDir, params.experimentName);
-
-        // Query images for this experiment, optionally filtered by wave
-        const scans = await db.graviScan.findMany({
-          where: {
-            experiment_id: params.experimentId,
-            deleted: false,
-            ...(params.waveNumber !== undefined && {
-              wave_number: params.waveNumber,
-            }),
+        const result = await downloadExperimentImages(
+          {
+            db,
+            // Save directly to the user's Downloads folder. No picker dialog —
+            // one-click download. The renderer surfaces the final path.
+            downloadsDir: app.getPath('downloads'),
+            resolvePath: resolveGraviScanPath,
+            isScanActive: () => getScanSession()?.isActive === true,
+            inFlight: downloadsInFlight,
+            onProgress: (progress) =>
+              mainWindow?.webContents.send(
+                'graviscan:download-progress',
+                progress
+              ),
           },
-          include: {
-            images: true,
-            experiment: {
-              include: {
-                accession: {
-                  include: {
-                    graviPlateAccessions: { include: { sections: true } },
-                  },
-                },
-              },
-            },
-          },
-          orderBy: [
-            { wave_number: 'asc' },
-            { capture_date: 'asc' },
-            { plate_index: 'asc' },
-          ],
-        });
-
-        // Wave-aware metadata lookup: GraviScan experiments link metadata via
-        // GraviExperimentWaveMetadata, not the legacy Experiment.accession_id.
-        const waveLinks = await db.graviExperimentWaveMetadata.findMany({
-          where: { experiment_id: params.experimentId },
-          include: {
-            accession: {
-              include: {
-                graviPlateAccessions: { include: { sections: true } },
-              },
-            },
-          },
-        });
-        const waveAccessionMap = new Map<
-          number,
-          (typeof waveLinks)[number]['accession']['graviPlateAccessions']
-        >();
-        for (const link of waveLinks) {
-          waveAccessionMap.set(
-            link.wave_number,
-            link.accession.graviPlateAccessions
-          );
-        }
-
-        // Group scans by wave number for subfolder organization
-        const waveGroups = new Map<number, typeof scans>();
-        for (const scan of scans) {
-          const wave = scan.wave_number;
-          if (!waveGroups.has(wave)) waveGroups.set(wave, []);
-          waveGroups.get(wave)!.push(scan);
-        }
-
-        // CSV cells may carry commas, quotes, or newlines (custom_note free
-        // text). Quote any cell containing those and escape embedded quotes.
-        const csvCell = (value: string | number | null | undefined): string => {
-          if (value === null || value === undefined) return '';
-          const s = String(value);
-          if (s.includes(',') || s.includes('"') || s.includes('\n')) {
-            return '"' + s.replace(/"/g, '""') + '"';
-          }
-          return s;
-        };
-
-        const metaHeader =
-          'experiment,wave_number,plate_barcode,plate_index,grid_mode,capture_date,accession,transplant_date,custom_note,image_filename';
-        const platesHeader =
-          'experiment,wave_number,plate_id,accession,transplant_date,custom_note';
-        const sectionsHeader =
-          'experiment,wave_number,plate_id,section_id,plant_qr,medium';
-
-        const filesToCopy: { src: string; dest: string }[] = [];
-
-        for (const [waveNum, waveScans] of waveGroups) {
-          const waveDir = path.join(expDir, `wave_${waveNum}`);
-          fs.mkdirSync(waveDir, { recursive: true });
-
-          const wavePlates =
-            waveAccessionMap.get(waveNum) ??
-            // Fall back to legacy single-accession link (cylinderscan path)
-            waveScans[0]?.experiment.accession?.graviPlateAccessions ??
-            [];
-
-          const metaRows: string[] = [metaHeader];
-          const platesRows: string[] = [platesHeader];
-          const sectionsRows: string[] = [sectionsHeader];
-
-          // Per-plate + per-section rows from the wave-linked accession
-          for (const plate of wavePlates) {
-            platesRows.push(
-              [
-                csvCell(params.experimentName),
-                csvCell(waveNum),
-                csvCell(plate.plate_id),
-                csvCell(plate.accession),
-                csvCell(
-                  plate.transplant_date
-                    ? plate.transplant_date.toISOString().split('T')[0]
-                    : ''
-                ),
-                csvCell(plate.custom_note),
-              ].join(',')
-            );
-            for (const section of plate.sections ?? []) {
-              sectionsRows.push(
-                [
-                  csvCell(params.experimentName),
-                  csvCell(waveNum),
-                  csvCell(plate.plate_id),
-                  csvCell(section.plate_section_id),
-                  csvCell(section.plant_qr),
-                  csvCell(section.medium),
-                ].join(',')
-              );
-            }
-          }
-
-          for (const scan of waveScans) {
-            const matchedPlate = wavePlates.find(
-              (p) => p.plate_id === scan.plate_barcode
-            );
-            const accession = matchedPlate?.accession ?? '';
-
-            for (const img of scan.images) {
-              const srcPath = resolveGraviScanPath(img.path);
-              if (!srcPath) continue;
-
-              const originalFilename = path.basename(srcPath);
-              filesToCopy.push({
-                src: srcPath,
-                dest: path.join(waveDir, originalFilename),
-              });
-
-              metaRows.push(
-                [
-                  csvCell(params.experimentName),
-                  csvCell(scan.wave_number),
-                  csvCell(scan.plate_barcode),
-                  csvCell(scan.plate_index),
-                  csvCell(scan.grid_mode),
-                  csvCell(scan.capture_date.toISOString()),
-                  csvCell(accession),
-                  csvCell(
-                    scan.transplant_date
-                      ? scan.transplant_date.toISOString().split('T')[0]
-                      : ''
-                  ),
-                  csvCell(scan.custom_note),
-                  csvCell(originalFilename),
-                ].join(',')
-              );
-            }
-          }
-
-          // Write the three CSVs per wave subfolder. plates/sections only
-          // emitted when there's data, so analysts don't get empty files.
-          fs.writeFileSync(
-            path.join(waveDir, 'metadata.csv'),
-            metaRows.join('\n') + '\n',
-            'utf-8'
-          );
-          if (platesRows.length > 1) {
-            fs.writeFileSync(
-              path.join(waveDir, 'plates.csv'),
-              platesRows.join('\n') + '\n',
-              'utf-8'
-            );
-          }
-          if (sectionsRows.length > 1) {
-            fs.writeFileSync(
-              path.join(waveDir, 'sections.csv'),
-              sectionsRows.join('\n') + '\n',
-              'utf-8'
-            );
-          }
-        }
-
-        // Copy files with progress (async, 4 concurrent copies)
-        let copied = 0;
-        const errors: string[] = [];
-        const COPY_CONCURRENCY = 4;
-        let nextIdx = 0;
-
-        const copyNext = async (): Promise<void> => {
-          const idx = nextIdx++;
-          if (idx >= filesToCopy.length) return;
-          const file = filesToCopy[idx];
-          try {
-            await fs.promises.copyFile(file.src, file.dest);
-            copied++;
-            mainWindow?.webContents.send('graviscan:download-progress', {
-              total: filesToCopy.length,
-              completed: copied,
-              currentFile: path.basename(file.dest),
-            });
-          } catch (err) {
-            errors.push(
-              `${path.basename(file.src)}: ${err instanceof Error ? err.message : 'Copy failed'}`
-            );
-          }
-          return copyNext();
-        };
-
-        await Promise.all(
-          Array.from(
-            { length: Math.min(COPY_CONCURRENCY, filesToCopy.length) },
-            () => copyNext()
-          )
+          params
         );
-
         const waveLabel =
           params.waveNumber !== undefined ? ` (wave ${params.waveNumber})` : '';
         console.log(
-          `[GraviScan:DOWNLOAD] Copied ${copied}/${filesToCopy.length} images${waveLabel} to ${expDir}`
+          result.reason
+            ? `[GraviScan:DOWNLOAD] Refused${waveLabel}: ${result.errors[0]}`
+            : `[GraviScan:DOWNLOAD] Copied ${result.copied}/${result.total} images${waveLabel} to ${result.savedTo}`
         );
-        return {
-          success: errors.length === 0,
-          total: filesToCopy.length,
-          copied,
-          errors,
-          savedTo: expDir,
-        };
+        return result;
       } catch (error) {
         console.error('[GraviScan:DOWNLOAD] Error:', error);
         return {
