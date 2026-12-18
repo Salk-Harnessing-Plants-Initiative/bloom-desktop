@@ -1,12 +1,21 @@
 /**
  * Scan File Browser
  *
- * Shows scan output files in real-time during and after scanning.
- * Files being written are marked and non-clickable.
- * Completed files can be clicked to open in system file manager.
+ * Shows the current scan session's images, SCAN_FILES_PAGE_SIZE per page,
+ * newest first, with Previous and Next buttons. Clicking a file opens its
+ * folder in the system file manager. Earlier sessions are viewed in Browse
+ * Scans, which the panel links to.
+ *
+ * Nothing is listed until Start Scan creates a session folder. After that,
+ * the shown page is loaded when the session folder changes (back to the first
+ * page), when the page changes, when a scan completes, and every 2 s while a
+ * scan is running. It is not reloaded while idle.
  */
 
 import { useState, useEffect, useRef } from 'react';
+import { Link } from 'react-router-dom';
+import { useUploadStatus } from '../../contexts/UploadStatusContext';
+import { SCAN_FILES_PAGE_SIZE } from '../../../types/graviscan';
 
 interface ScanFile {
   name: string;
@@ -44,39 +53,77 @@ export function ScanFileBrowser({
   needsReviewFiles = new Set(),
   sessionDir,
 }: ScanFileBrowserProps) {
+  const { autoUploadStatus } = useUploadStatus();
+  // Same rule as the sidebar (Layout.tsx): no leaving the page while a scan
+  // or an automatic upload is in progress.
+  const navLocked =
+    isScanning ||
+    autoUploadStatus === 'waiting' ||
+    autoUploadStatus === 'uploading';
   const [files, setFiles] = useState<ScanFile[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [loading, setLoading] = useState(() => sessionDir !== null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const prevFileCount = useRef(0);
   const sessionDirRef = useRef(sessionDir);
   sessionDirRef.current = sessionDir;
+  const pageRef = useRef(0);
+  const listedDirRef = useRef(sessionDir);
+  // Only the newest request may update the list, so a slow reply for an old
+  // page or session can't replace a newer one.
+  const requestIdRef = useRef(0);
 
-  // Always reads the latest sessionDir via ref so event listeners stay correct
+  // Always reads the latest session folder and page via refs, so event
+  // listeners and the poll stay correct.
   const loadFiles = async () => {
+    const dir = sessionDirRef.current;
+    const requestId = ++requestIdRef.current;
+    if (!dir) {
+      // No session yet: nothing to show, and nothing to read.
+      setFiles([]);
+      setTotal(0);
+      setLoading(false);
+      return;
+    }
     try {
       const result = await window.electron.graviscan.listScanFiles(
-        sessionDirRef.current ?? undefined
+        dir,
+        pageRef.current
       );
+      if (requestId !== requestIdRef.current) return;
       if (result.success) {
         setFiles(result.files);
-
-        // Auto-scroll to top when new files appear
-        if (result.files.length > prevFileCount.current && scrollRef.current) {
-          scrollRef.current.scrollTop = 0;
-        }
-        prevFileCount.current = result.files.length;
+        setTotal(result.total);
+        // The main process returns the last page if the asked-for one is past
+        // the end.
+        pageRef.current = result.page;
+        setPage(result.page);
       }
     } catch (err) {
       console.warn('[ScanFileBrowser] listScanFiles failed:', err);
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) setLoading(false);
     }
   };
 
-  // Poll for files — refresh every 2s during scan, 5s otherwise
-  useEffect(() => {
+  const goToPage = (next: number) => {
+    pageRef.current = next;
+    setPage(next);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
     loadFiles();
-    const interval = setInterval(loadFiles, isScanning ? 2000 : 5000);
+  };
+
+  // Load when the session folder or scanning state changes; poll every 2 s
+  // only while a scan is running. A new session starts on the first page.
+  useEffect(() => {
+    if (listedDirRef.current !== sessionDir) {
+      listedDirRef.current = sessionDir;
+      pageRef.current = 0;
+      setPage(0);
+    }
+    loadFiles();
+    if (!isScanning) return;
+    const interval = setInterval(loadFiles, 2000);
     return () => clearInterval(interval);
   }, [isScanning, sessionDir]);
 
@@ -101,13 +148,35 @@ export function ScanFileBrowser({
     );
   }
 
-  if (files.length === 0) {
+  const browseScansLink = (
+    <Link
+      to="/browse-scans"
+      aria-disabled={navLocked}
+      onClick={(e) => {
+        if (navLocked) e.preventDefault();
+      }}
+      className={
+        navLocked
+          ? 'text-gray-400 cursor-not-allowed'
+          : 'text-blue-600 hover:text-blue-800 hover:underline'
+      }
+    >
+      See all scans in Browse Scans
+    </Link>
+  );
+
+  if (total === 0 || files.length === 0) {
     return (
-      <div className="flex items-center justify-center h-full text-gray-400 text-sm">
-        No scan files yet
+      <div className="flex flex-col items-center justify-center gap-2 h-full text-sm text-gray-400">
+        <p>No scans in this session yet</p>
+        <p className="text-xs">{browseScansLink}</p>
       </div>
     );
   }
+
+  const lastPage = Math.max(0, Math.ceil(total / SCAN_FILES_PAGE_SIZE) - 1);
+  const firstShown = page * SCAN_FILES_PAGE_SIZE + 1;
+  const lastShown = page * SCAN_FILES_PAGE_SIZE + files.length;
 
   return (
     <div className="flex flex-col h-full">
@@ -175,6 +244,34 @@ export function ScanFileBrowser({
             </button>
           );
         })}
+      </div>
+      <div className="flex-shrink-0 px-3 py-2 border-t border-gray-200 text-xs text-gray-500 space-y-1">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => goToPage(page - 1)}
+            disabled={page === 0}
+            className="px-2 py-0.5 rounded border border-gray-300 text-gray-700 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            Previous
+          </button>
+          <span>
+            Page {page + 1} of {lastPage + 1}
+          </span>
+          <button
+            type="button"
+            onClick={() => goToPage(page + 1)}
+            disabled={page >= lastPage}
+            className="px-2 py-0.5 rounded border border-gray-300 text-gray-700 hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            Next
+          </button>
+        </div>
+        <p>
+          Images {firstShown}–{lastShown} of {total.toLocaleString()} in this
+          session
+        </p>
+        <p>{browseScansLink}</p>
       </div>
     </div>
   );

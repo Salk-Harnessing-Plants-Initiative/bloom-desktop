@@ -175,6 +175,13 @@ export interface GraviScanPlatformInfo {
  */
 export const GRAVISCAN_RESOLUTIONS = [200, 400, 600, 800, 1200, 1600] as const;
 
+/**
+ * How many images one page of the Capture Scan page's Scan Files panel shows.
+ * The panel pages through the current scan session; earlier sessions are
+ * viewed in Browse Scans.
+ */
+export const SCAN_FILES_PAGE_SIZE = 10;
+
 export type GraviScanResolution = (typeof GRAVISCAN_RESOLUTIONS)[number];
 
 /**

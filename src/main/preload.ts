@@ -454,8 +454,8 @@ const graviscanAPI = {
       path?: string;
       error?: string;
     }>,
-  listScanFiles: (dirPath?: string) =>
-    ipcRenderer.invoke('graviscan:list-scan-files', dirPath) as Promise<{
+  listScanFiles: (dirPath?: string, page?: number) =>
+    ipcRenderer.invoke('graviscan:list-scan-files', dirPath, page) as Promise<{
       success: boolean;
       files: Array<{
         name: string;
@@ -464,6 +464,8 @@ const graviscanAPI = {
         modifiedAt: string;
         folder: string;
       }>;
+      total: number;
+      page: number;
       error?: string;
     }>,
   openFolder: (filePath: string) =>

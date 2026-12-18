@@ -17,6 +17,7 @@ import { detectEpsonScanners } from './lsusb-detection';
 import { detectMockScanners, readMockControl } from './graviscan-mock';
 import { resolveGraviScanPath } from './graviscan-path-utils';
 import { getGraviscanOutputDir } from './graviscan-output-dir';
+import { listScanFilesResponse } from './scan-file-listing';
 import {
   upsertScannerRow,
   disableStaleScannerRows,
@@ -1724,94 +1725,14 @@ export function registerGraviscanHandlers(
   });
 
   /**
-   * List files in the scan output directory.
-   * Returns file info sorted by modification time (newest first).
+   * List one page (SCAN_FILES_PAGE_SIZE images) of the current scan session's
+   * images, newest first, with the session's image count. With no session
+   * folder, returns no files.
    */
   ipcMain.handle(
     'graviscan:list-scan-files',
-    async (_event, dirPath?: string) => {
-      try {
-        let outputDir = dirPath;
-        if (!outputDir) {
-          const homeDir = app.getPath('home');
-          outputDir = getGraviscanOutputDir({
-            envPath: path.join(homeDir, '.bloom', '.env'),
-            homeDir,
-            appPath: app.getAppPath(),
-            isDev: process.env.NODE_ENV === 'development',
-          });
-        }
-
-        if (!fs.existsSync(outputDir)) {
-          return { success: true, files: [] };
-        }
-
-        const imageExts = ['.tif', '.tiff', '.png', '.jpg', '.jpeg'];
-        const files: {
-          name: string;
-          path: string;
-          size: number;
-          modifiedAt: string;
-          folder: string;
-        }[] = [];
-
-        const entries = fs.readdirSync(outputDir, { withFileTypes: true });
-        const folderName = path.basename(outputDir);
-
-        for (const entry of entries) {
-          if (entry.isDirectory()) {
-            // Scan subfolders (base dir mode — no dirPath specified)
-            const folderPath = path.join(outputDir!, entry.name);
-            try {
-              const subEntries = fs.readdirSync(folderPath);
-              for (const subName of subEntries) {
-                const ext = path.extname(subName).toLowerCase();
-                if (!imageExts.includes(ext)) continue;
-                const subPath = path.join(folderPath, subName);
-                const stat = fs.statSync(subPath);
-                files.push({
-                  name: subName,
-                  path: subPath,
-                  size: stat.size,
-                  modifiedAt: stat.mtime.toISOString(),
-                  folder: entry.name,
-                });
-              }
-            } catch {
-              // ignore unreadable subdirectories
-            }
-          } else {
-            // Direct files in session folder (dirPath specified)
-            const ext = path.extname(entry.name).toLowerCase();
-            if (!imageExts.includes(ext)) continue;
-            const filePath = path.join(outputDir!, entry.name);
-            const stat = fs.statSync(filePath);
-            files.push({
-              name: entry.name,
-              path: filePath,
-              size: stat.size,
-              modifiedAt: stat.mtime.toISOString(),
-              folder: folderName,
-            });
-          }
-        }
-
-        files.sort(
-          (a, b) =>
-            new Date(b.modifiedAt).getTime() - new Date(a.modifiedAt).getTime()
-        );
-
-        return { success: true, files };
-      } catch (error) {
-        console.error('[GraviScan] Error listing scan files:', error);
-        return {
-          success: false,
-          files: [],
-          error:
-            error instanceof Error ? error.message : 'Failed to list files',
-        };
-      }
-    }
+    (_event, dirPath?: string, page?: number) =>
+      listScanFilesResponse(dirPath, page)
   );
 
   /**
