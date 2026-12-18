@@ -30,6 +30,7 @@ import type {
 const getExperimentDetail = vi.fn();
 const listExperimentImages = vi.fn();
 const readScanImage = vi.fn();
+const downloadImages = vi.fn();
 
 const HEADER: ExperimentDetailHeader = {
   id: 'exp-1',
@@ -108,6 +109,14 @@ beforeEach(() => {
   listExperimentImages.mockReset();
   listExperimentImages.mockImplementation(imagesOf(25));
   readScanImage.mockReset();
+  downloadImages.mockReset();
+  downloadImages.mockResolvedValue({
+    success: true,
+    total: 25,
+    copied: 25,
+    savedTo: '/home/op/Downloads/GA-Root',
+  });
+  vi.spyOn(window, 'alert').mockImplementation(() => {});
   readScanImage.mockResolvedValue({
     success: true,
     dataUri: 'data:image/png;base64,AA',
@@ -125,7 +134,7 @@ beforeEach(() => {
           listFiles: vi.fn().mockResolvedValue({ success: true, data: [] }),
         },
       },
-      graviscan: { readScanImage },
+      graviscan: { readScanImage, downloadImages },
     },
     writable: true,
     configurable: true,
@@ -220,6 +229,41 @@ describe('ExperimentDetail', () => {
     for (const row of rows) {
       expect(within(row).getByText('Needs Review')).toBeInTheDocument();
     }
+  });
+
+  it('downloads every wave of the experiment in one click', async () => {
+    renderPage();
+    const button = await screen.findByRole('button', {
+      name: 'Download all waves',
+    });
+
+    fireEvent.click(button);
+
+    await waitFor(() =>
+      expect(window.alert).toHaveBeenCalledWith(
+        'Downloaded 25 of 25 images (all waves).\nSaved to: /home/op/Downloads/GA-Root'
+      )
+    );
+    expect(downloadImages).toHaveBeenCalledWith({
+      experimentId: 'exp-1',
+      experimentName: 'GA-Root',
+    });
+  });
+
+  it('says so when the download fails outright', async () => {
+    downloadImages.mockRejectedValue(new Error('disk full'));
+    renderPage();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Download all waves' })
+    );
+
+    await waitFor(() =>
+      expect(window.alert).toHaveBeenCalledWith('Download failed: disk full')
+    );
+    expect(
+      screen.getByRole('button', { name: 'Download all waves' })
+    ).toBeEnabled();
   });
 
   it('marks the experiment as needing review in the header, from the plates it already has', async () => {

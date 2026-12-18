@@ -399,6 +399,49 @@ describe('browseWaves', () => {
 
     expect(result.waves.map((w) => w.waveNumber)).toEqual([1]);
   });
+
+  it('reads the days in the station time zone (the rig is on Pacific time)', async () => {
+    const savedTz = process.env.TZ;
+    process.env.TZ = 'America/Los_Angeles';
+    try {
+      const scanner = await addScanner('Epson');
+      const sc = [{ id: scanner.id, slot: 1 }];
+      const exp = await addExperiment('Exp');
+      // Start times in UTC. Pacific is UTC-8 in December.
+      const starts = [
+        ['2026-12-18T04:00:00Z', 1], // Dec 17, 20:00 Pacific
+        ['2026-12-18T08:30:00Z', 2], // Dec 18, 00:30 Pacific
+        ['2026-12-19T07:30:00Z', 3], // Dec 18, 23:30 Pacific
+        ['2026-12-19T08:30:00Z', 4], // Dec 19, 00:30 Pacific
+      ] as const;
+      for (const [iso, wave] of starts) {
+        await addSession(exp.id, {
+          wave,
+          startedAt: new Date(iso).getTime(),
+          scans: 1,
+          scanners: sc,
+        });
+      }
+
+      const result = await browseWaves(db, {
+        filters: { dateFrom: '2026-12-18', dateTo: '2026-12-18' },
+      });
+
+      expect(result.waves.map((w) => w.waveNumber)).toEqual([3, 2]);
+    } finally {
+      if (savedTz === undefined) delete process.env.TZ;
+      else process.env.TZ = savedTz;
+    }
+  });
+
+  it('rejects a date that is not YYYY-MM-DD', async () => {
+    await expect(
+      browseWaves(db, { filters: { dateFrom: '18/12/2026' } })
+    ).rejects.toThrow('Invalid dateFrom format');
+    await expect(
+      browseWaves(db, { filters: { dateTo: 'tomorrow' } })
+    ).rejects.toThrow('Invalid dateTo format');
+  });
 });
 
 describe('getExperimentDetail', () => {

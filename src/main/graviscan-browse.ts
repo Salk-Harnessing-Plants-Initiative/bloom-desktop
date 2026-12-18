@@ -87,15 +87,29 @@ async function sessionWaves(
   return waves;
 }
 
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+function checkDate(name: string, value: string) {
+  if (!DATE_PATTERN.test(value)) {
+    throw new Error(`Invalid ${name} format: "${value}". Expected YYYY-MM-DD.`);
+  }
+}
+
+/**
+ * The whole days from dateFrom to dateTo, in the station's local time. A bare
+ * "YYYY-MM-DD" would be read as midnight UTC, a day early west of UTC, so the
+ * time of day is always written out.
+ */
 function dateRange(filters: BrowseWavesFilters) {
   if (!filters.dateFrom && !filters.dateTo) return undefined;
   const range: { gte?: Date; lte?: Date } = {};
-  if (filters.dateFrom) range.gte = new Date(filters.dateFrom);
+  if (filters.dateFrom) {
+    checkDate('dateFrom', filters.dateFrom);
+    range.gte = new Date(`${filters.dateFrom}T00:00:00`);
+  }
   if (filters.dateTo) {
-    // Include the whole "to" day.
-    const to = new Date(filters.dateTo);
-    to.setHours(23, 59, 59, 999);
-    range.lte = to;
+    checkDate('dateTo', filters.dateTo);
+    range.lte = new Date(`${filters.dateTo}T23:59:59.999`);
   }
   return range;
 }

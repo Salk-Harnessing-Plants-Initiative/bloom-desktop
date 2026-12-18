@@ -7,6 +7,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Pagination } from './components/Pagination';
+import { downloadGraviscanImages } from './graviscan-download';
 import { BROWSE_WAVES_PAGE_SIZE } from '../types/graviscan';
 import type { WaveRow } from '../types/graviscan';
 
@@ -180,24 +181,15 @@ export function BrowseGraviScans() {
     [filters, fetchWaves]
   );
 
-  const handleDownload = useCallback(async (wave: WaveRow) => {
-    const waveLabel = ` (Wave ${wave.waveNumber})`;
-    const result = await window.electron.graviscan.downloadImages({
-      experimentId: wave.experimentId,
-      experimentName: wave.experimentName,
-      waveNumber: wave.waveNumber,
-    });
-    const where = result.savedTo ? `\nSaved to: ${result.savedTo}` : '';
-    if (result.copied > 0) {
-      alert(
-        `Downloaded ${result.copied} of ${result.total} images${waveLabel}.${where}${result.errors?.length ? `\n${result.errors.length} files could not be copied.` : ''}`
-      );
-    } else if (result.total === 0) {
-      alert(`No image files found to download${waveLabel}.`);
-    } else {
-      alert(`Download failed: ${result.errors?.join(', ') || 'Unknown error'}`);
-    }
-  }, []);
+  const handleDownload = useCallback(
+    (wave: WaveRow) =>
+      downloadGraviscanImages({
+        experimentId: wave.experimentId,
+        experimentName: wave.experimentName,
+        waveNumber: wave.waveNumber,
+      }),
+    []
+  );
 
   const handleUploadAll = useCallback(async () => {
     setUploading(true);

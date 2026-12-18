@@ -9,6 +9,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { Pagination } from './components/Pagination';
+import { downloadGraviscanImages } from './graviscan-download';
 import type {
   ExperimentDetailHeader,
   ExperimentImageRow,
@@ -68,6 +69,7 @@ export function ExperimentDetail() {
   );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [downloadingAll, setDownloadingAll] = useState(false);
   const [waveLinks, setWaveLinks] = useState<WaveMetadataLink[]>([]);
   const [availableMetadata, setAvailableMetadata] = useState<
     { id: string; name: string }[]
@@ -374,6 +376,25 @@ export function ExperimentDetail() {
             )}
           </h1>
         </div>
+        {experiment.waves.length > 0 && (
+          <button
+            onClick={async () => {
+              setDownloadingAll(true);
+              try {
+                await downloadGraviscanImages({
+                  experimentId: experiment.id,
+                  experimentName: experiment.name,
+                });
+              } finally {
+                setDownloadingAll(false);
+              }
+            }}
+            disabled={downloadingAll}
+            className="px-3 py-1.5 bg-gray-100 text-gray-700 rounded text-sm font-medium hover:bg-gray-200 transition-colors border border-gray-300 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {downloadingAll ? 'Downloading…' : 'Download all waves'}
+          </button>
+        )}
       </div>
 
       {/* Metadata summary */}
