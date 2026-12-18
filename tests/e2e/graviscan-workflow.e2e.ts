@@ -138,10 +138,11 @@ test.describe.serial('GraviScan Workflow', () => {
       window.locator('text=Mock Mode - Simulated scanners')
     ).toBeVisible({ timeout: 10000 });
 
-    // Verify Detect Scanners button
-    await expect(
-      window.locator('button:has-text("Detect Scanners")')
-    ).toBeVisible({ timeout: 5000 });
+    // No scanners yet: Capture Scan points to Configure Scanner, where
+    // scanners are detected.
+    await expect(window.locator('text=No scanners configured')).toBeVisible({
+      timeout: 5000,
+    });
   });
 
   // =========================================================================
@@ -149,8 +150,8 @@ test.describe.serial('GraviScan Workflow', () => {
   // =========================================================================
 
   test('should detect mock scanners and show scanner assignment', async () => {
-    // Already on GraviScan tab from test 1
-    // Click Detect Scanners
+    // Detection lives on the Configure Scanner page.
+    await window.click('nav >> text=Configure Scanner');
     await window.click('button:has-text("Detect Scanners")');
 
     // Mock returns 2 scanners — scanner name should appear
@@ -173,7 +174,9 @@ test.describe.serial('GraviScan Workflow', () => {
   // =========================================================================
 
   test('should show experiment and phenotyper with seeded data', async () => {
-    // Already on GraviScan tab — scroll down to form section
+    // Back to Capture Scan, now that test 2 saved the detected scanners.
+    await window.click('nav >> text=Capture Scan');
+    await switchToGraviScanTab();
 
     // Verify seeded experiment exists in select option
     await expect(
