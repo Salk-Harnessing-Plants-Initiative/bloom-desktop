@@ -8,6 +8,9 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Pagination } from './components/Pagination';
 import { downloadGraviscanImages } from './graviscan-download';
+import { useToast } from './contexts/ToastContext';
+import { DownloadProgressBar } from './components/DownloadProgressBar';
+import { downloadKey, useDownloadProgress } from './hooks/useDownloadProgress';
 import { BROWSE_WAVES_PAGE_SIZE } from '../types/graviscan';
 import type { WaveRow } from '../types/graviscan';
 
@@ -57,6 +60,12 @@ export function BrowseGraviScans() {
     failedImages: number;
   } | null>(null);
   const [scanActive, setScanActive] = useState(false);
+  // Wave downloads this page started that haven't finished, by downloadKey.
+  const [startedDownloads, setStartedDownloads] = useState<Set<string>>(
+    () => new Set()
+  );
+  const downloads = useDownloadProgress();
+  const { showToast } = useToast();
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Only the newest request may update the list, so a slow reply for an
@@ -181,14 +190,30 @@ export function BrowseGraviScans() {
     [filters, fetchWaves]
   );
 
+  // One download at a time: every row's Download waits while one runs,
+  // including while the operator is choosing a folder.
+  const downloadRunning = startedDownloads.size > 0 || downloads.size > 0;
+
   const handleDownload = useCallback(
-    (wave: WaveRow) =>
-      downloadGraviscanImages({
-        experimentId: wave.experimentId,
-        experimentName: wave.experimentName,
-        waveNumber: wave.waveNumber,
-      }),
-    []
+    async (wave: WaveRow) => {
+      const key = downloadKey(wave.experimentId, wave.waveNumber);
+      setStartedDownloads((current) => new Set(current).add(key));
+      try {
+        const message = await downloadGraviscanImages({
+          experimentId: wave.experimentId,
+          experimentName: wave.experimentName,
+          waveNumber: wave.waveNumber,
+        });
+        if (message) showToast(message);
+      } finally {
+        setStartedDownloads((current) => {
+          const next = new Set(current);
+          next.delete(key);
+          return next;
+        });
+      }
+    },
+    [showToast]
   );
 
   const handleUploadAll = useCallback(async () => {
@@ -396,6 +421,19 @@ export function BrowseGraviScans() {
         )}
       </div>
 
+      {/* Image downloads copying now */}
+      {downloads.size > 0 && (
+        <div className="mb-4 p-4 bg-white rounded-lg shadow-sm border border-gray-200">
+          {[...downloads.entries()].map(([key, download]) => (
+            <DownloadProgressBar
+              key={key}
+              label={`Downloading ${download.progress.experimentName}, wave ${download.progress.waveNumber}`}
+              download={download}
+            />
+          ))}
+        </div>
+      )}
+
       {/* Wave list */}
       {loadError ? (
         <div className="text-center py-12">
@@ -463,8 +501,15 @@ export function BrowseGraviScans() {
                 </button>
                 <button
                   onClick={() => handleDownload(wave)}
-                  title={`Download Wave ${wave.waveNumber}`}
-                  className="px-3 py-1.5 bg-gray-100 text-gray-700 rounded text-xs font-medium hover:bg-gray-200 transition-colors border border-gray-300"
+                  disabled={scanActive || downloadRunning}
+                  title={
+                    scanActive
+                      ? 'A scan is in progress'
+                      : downloadRunning
+                        ? 'Another download is running'
+                        : `Download Wave ${wave.waveNumber} to a USB drive`
+                  }
+                  className="px-3 py-1.5 bg-gray-100 text-gray-700 rounded text-xs font-medium hover:bg-gray-200 transition-colors border border-gray-300 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Download
                 </button>

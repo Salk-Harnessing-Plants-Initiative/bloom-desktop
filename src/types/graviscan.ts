@@ -472,3 +472,57 @@ export interface ResetUsbResult {
   scanners: { id: string; status: 'ready' | 'disconnected' | 'error' }[];
   error?: string;
 }
+
+// =============================================================================
+// Image download (graviscan:download-images)
+// =============================================================================
+
+export interface DownloadImagesParams {
+  experimentId: string;
+  experimentName: string;
+  /** The wave to download. Downloads are always one wave at a time: a whole
+   * experiment can be terabytes. */
+  waveNumber: number;
+}
+
+/**
+ * Why a download didn't finish normally. All but 'failed' mean nothing was
+ * written; 'failed' means writing stopped part-way (e.g. the drive was
+ * unplugged), and `copied` files are in `savedTo`.
+ */
+export type DownloadRefusalReason =
+  | 'not-enough-space'
+  | 'scan-in-progress'
+  | 'already-downloading'
+  | 'wave-required'
+  | 'cancelled'
+  | 'no-drive'
+  | 'read-only-drive'
+  | 'not-external'
+  | 'failed';
+
+export interface DownloadImagesResult {
+  success: boolean;
+  /** Files the download tried to copy. */
+  total: number;
+  copied: number;
+  errors: string[];
+  savedTo?: string;
+  reason?: DownloadRefusalReason;
+  /** For 'not-enough-space': bytes the files need, and bytes usable now. */
+  neededBytes?: number;
+  freeBytes?: number;
+}
+
+/** Sent on graviscan:download-progress while files are copied. */
+export interface DownloadProgress {
+  experimentId: string;
+  experimentName: string;
+  waveNumber: number;
+  filesDone: number;
+  filesTotal: number;
+  bytesDone: number;
+  bytesTotal: number;
+  /** True on the last event, sent when the download ends for any reason. */
+  done: boolean;
+}

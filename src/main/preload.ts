@@ -40,7 +40,11 @@ import type {
   PaginatedScanFilters,
 } from '../types/database';
 // eslint-disable-next-line import/no-unresolved
-import type { GraviConfigInput } from '../types/graviscan';
+import type {
+  DownloadImagesParams,
+  DownloadProgress,
+  GraviConfigInput,
+} from '../types/graviscan';
 
 /**
  * Python backend API exposed to renderer
@@ -881,11 +885,15 @@ const graviscanAPI = {
     return () =>
       ipcRenderer.removeListener('graviscan:box-backup-progress', listener);
   },
-  downloadImages: (params: {
-    experimentId: string;
-    experimentName: string;
-    waveNumber?: number;
-  }) => ipcRenderer.invoke('graviscan:download-images', params),
+  downloadImages: (params: DownloadImagesParams) =>
+    ipcRenderer.invoke('graviscan:download-images', params),
+  onDownloadProgress: (callback: (progress: DownloadProgress) => void) => {
+    const listener = (_event: unknown, progress: DownloadProgress) =>
+      callback(progress);
+    ipcRenderer.on('graviscan:download-progress', listener);
+    return () =>
+      ipcRenderer.removeListener('graviscan:download-progress', listener);
+  },
 };
 
 /**

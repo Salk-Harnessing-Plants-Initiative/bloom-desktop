@@ -231,39 +231,12 @@ describe('ExperimentDetail', () => {
     }
   });
 
-  it('downloads every wave of the experiment in one click', async () => {
+  it('offers no way to download the whole experiment at once', async () => {
     renderPage();
-    const button = await screen.findByRole('button', {
-      name: 'Download all waves',
-    });
+    await screen.findAllByTestId('image-row');
 
-    fireEvent.click(button);
-
-    await waitFor(() =>
-      expect(window.alert).toHaveBeenCalledWith(
-        'Downloaded 25 of 25 images (all waves).\nSaved to: /home/op/Downloads/GA-Root'
-      )
-    );
-    expect(downloadImages).toHaveBeenCalledWith({
-      experimentId: 'exp-1',
-      experimentName: 'GA-Root',
-    });
-  });
-
-  it('says so when the download fails outright', async () => {
-    downloadImages.mockRejectedValue(new Error('disk full'));
-    renderPage();
-
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Download all waves' })
-    );
-
-    await waitFor(() =>
-      expect(window.alert).toHaveBeenCalledWith('Download failed: disk full')
-    );
-    expect(
-      screen.getByRole('button', { name: 'Download all waves' })
-    ).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /download/i })).toBeNull();
+    expect(downloadImages).not.toHaveBeenCalled();
   });
 
   it('marks the experiment as needing review in the header, from the plates it already has', async () => {
