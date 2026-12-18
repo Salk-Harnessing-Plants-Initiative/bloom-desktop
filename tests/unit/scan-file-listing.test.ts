@@ -1,9 +1,10 @@
 /**
  * Tests for the Scan Files panel's listing.
  *
- * The panel shows the current scan session's newest images. The main process
- * lists only the session folder it is given, returns at most 10 images, and
- * never falls back to the whole scan output folder.
+ * The panel shows the current scan session's images, 10 per page, newest
+ * first. The main process lists only the session folder it is given, returns
+ * one page plus the session's image count, and never falls back to the whole
+ * scan output folder.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -11,10 +12,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-  listRecentScanFiles,
+  listScanFilesPage,
   listScanFilesResponse,
-  SCAN_FILES_LIMIT,
 } from '../../src/main/scan-file-listing';
+import { SCAN_FILES_PAGE_SIZE } from '../../src/types/graviscan';
 
 const BASE = new Date('2026-12-01T00:00:00Z').getTime();
 const MIN = 60 * 1000;
@@ -50,28 +51,100 @@ function makeSession(name: string, count: number, newestMs: number): string {
   return dir;
 }
 
-describe('listRecentScanFiles', () => {
-  it('limit is 10', () => {
-    expect(SCAN_FILES_LIMIT).toBe(10);
+const img = (i: number) => `session_img${String(i).padStart(4, '0')}.tif`;
+const names = (files: { name: string }[]) => files.map((f) => f.name);
+
+/** Images listed on a page, newest first, for a session of `count` images. */
+function pageNames(count: number, page: number): string[] {
+  const newest = count - 1 - page * SCAN_FILES_PAGE_SIZE;
+  const n = Math.min(SCAN_FILES_PAGE_SIZE, newest + 1);
+  return Array.from({ length: n }, (_, i) => img(newest - i));
+}
+
+async function listFiles(dir: string, page?: number) {
+  return (await listScanFilesPage(dir, page)).files;
+}
+
+describe('listScanFilesPage', () => {
+  it('pages are 10 images', () => {
+    expect(SCAN_FILES_PAGE_SIZE).toBe(10);
   });
 
-  it("returns the session's 10 newest images, newest first", async () => {
-    const session = makeSession('session', 30, BASE + 100 * MIN);
+  it("returns the first page: the session's 10 newest images, newest first, and the count", async () => {
+    const session = makeSession('session', 25, BASE + 100 * MIN);
 
-    const files = await listRecentScanFiles(session);
+    const result = await listScanFilesPage(session);
 
-    expect(files.map((f) => f.name)).toEqual(
-      Array.from(
-        { length: 10 },
-        (_, i) => `session_img${String(29 - i).padStart(4, '0')}.tif`
-      )
-    );
+    expect(names(result.files)).toEqual(pageNames(25, 0));
+    expect(result.total).toBe(25);
+    expect(result.page).toBe(0);
+  });
+
+  it('returns later pages, the last one partly filled', async () => {
+    const session = makeSession('session', 25, BASE + 100 * MIN);
+
+    const second = await listScanFilesPage(session, 1);
+    const third = await listScanFilesPage(session, 2);
+
+    expect(names(second.files)).toEqual(pageNames(25, 1));
+    expect(second.page).toBe(1);
+    expect(names(third.files)).toEqual([
+      img(4),
+      img(3),
+      img(2),
+      img(1),
+      img(0),
+    ]);
+    expect(third.page).toBe(2);
+    expect(third.total).toBe(25);
+  });
+
+  it('returns the last page for a page past the end', async () => {
+    const session = makeSession('session', 25, BASE + 100 * MIN);
+
+    const result = await listScanFilesPage(session, 7);
+
+    expect(result.page).toBe(2);
+    expect(names(result.files)).toEqual(pageNames(25, 2));
+  });
+
+  it.each([-1, 1.5, Number.NaN])(
+    'returns the first page for page %s',
+    async (page) => {
+      const session = makeSession('session', 25, BASE + 100 * MIN);
+
+      const result = await listScanFilesPage(session, page);
+
+      expect(result.page).toBe(0);
+      expect(names(result.files)).toEqual(pageNames(25, 0));
+    }
+  );
+
+  it('lists every image across the pages, each once', async () => {
+    const session = makeSession('session', 23, BASE + 100 * MIN);
+
+    const all: string[] = [];
+    for (let p = 0; p < 3; p++) all.push(...(await listFiles(session, p)));
+
+    expect(all).toHaveLength(23);
+    expect(new Set(all).size).toBe(23);
+  });
+
+  it('orders images saved in the same second by name, and lists upper-case extensions', async () => {
+    const dir = path.join(root, 'session');
+    fs.mkdirSync(dir);
+    for (const name of ['a.tif', 'c.tif', 'B.TIF']) {
+      fs.writeFileSync(path.join(dir, name), 'x');
+      setTime(path.join(dir, name), BASE);
+    }
+
+    expect(names(await listFiles(dir))).toEqual(['c.tif', 'B.TIF', 'a.tif']);
   });
 
   it('returns all images, newest first, when there are fewer than 10', async () => {
     const session = makeSession('session', 3, BASE);
 
-    const files = await listRecentScanFiles(session);
+    const files = await listFiles(session);
 
     expect(files.map((f) => f.name)).toEqual([
       'session_img0002.tif',
@@ -85,7 +158,7 @@ describe('listRecentScanFiles', () => {
     makeSession('session/nested', 5, BASE + 50 * MIN);
     makeSession('other-session', 5, BASE + 90 * MIN);
 
-    const files = await listRecentScanFiles(session);
+    const files = await listFiles(session);
 
     expect(files.map((f) => f.name)).toEqual([
       'session_img0001.tif',
@@ -99,7 +172,7 @@ describe('listRecentScanFiles', () => {
     fs.writeFileSync(path.join(session, 'notes.txt'), 'x');
     setTime(path.join(session, 'metadata.csv'), BASE + 20 * MIN);
 
-    const files = await listRecentScanFiles(session);
+    const files = await listFiles(session);
 
     expect(files.map((f) => f.name)).toEqual([
       'session_img0001.tif',
@@ -110,7 +183,7 @@ describe('listRecentScanFiles', () => {
   it('returns each file with name, path, size, time and folder', async () => {
     const session = makeSession('exp_wave0_20261201T000000', 1, BASE);
 
-    const files = await listRecentScanFiles(session);
+    const files = await listFiles(session);
 
     expect(files).toEqual([
       {
@@ -125,8 +198,8 @@ describe('listRecentScanFiles', () => {
 
   it('returns no files when the folder does not exist yet', async () => {
     await expect(
-      listRecentScanFiles(path.join(root, 'not-created-yet'))
-    ).resolves.toEqual([]);
+      listScanFilesPage(path.join(root, 'not-created-yet'))
+    ).resolves.toEqual({ files: [], total: 0, page: 0 });
   });
 
   it('skips an image it cannot read', async () => {
@@ -144,7 +217,7 @@ describe('listRecentScanFiles', () => {
       return (realStat as (...a: unknown[]) => unknown)(p, ...rest);
     }) as typeof fs.promises.stat);
 
-    const files = await listRecentScanFiles(session);
+    const files = await listFiles(session);
 
     expect(files.map((f) => f.name)).toEqual([
       'session_img0002.tif',
@@ -160,19 +233,23 @@ describe('listScanFilesResponse (graviscan:list-scan-files)', () => {
     for (const dirPath of [undefined, null, '']) {
       await expect(
         listScanFilesResponse(dirPath as string | undefined)
-      ).resolves.toEqual({ success: true, files: [] });
+      ).resolves.toEqual({ success: true, files: [], total: 0, page: 0 });
     }
     expect(readdir).not.toHaveBeenCalled();
   });
 
-  it("returns the session's newest images", async () => {
+  it("returns the asked-for page of the session's images", async () => {
     const session = makeSession('session', 12, BASE);
 
-    const result = await listScanFilesResponse(session);
+    const first = await listScanFilesResponse(session);
+    const second = await listScanFilesResponse(session, 1);
 
-    expect(result.success).toBe(true);
-    expect(result.files).toHaveLength(10);
-    expect(result.files[0].name).toBe('session_img0011.tif');
+    expect(first.success).toBe(true);
+    expect(first.total).toBe(12);
+    expect(first.files).toHaveLength(10);
+    expect(first.files[0].name).toBe('session_img0011.tif');
+    expect(second.page).toBe(1);
+    expect(names(second.files)).toEqual([img(1), img(0)]);
   });
 
   it('reports an error reading the folder as a failure', async () => {
@@ -186,6 +263,8 @@ describe('listScanFilesResponse (graviscan:list-scan-files)', () => {
     expect(result).toEqual({
       success: false,
       files: [],
+      total: 0,
+      page: 0,
       error: 'EIO: i/o error',
     });
   });

@@ -712,9 +712,14 @@ export interface GraviScanAPI {
   }>;
 
   /**
-   * List files in the scan output directory.
+   * List one page of the current scan session's images, newest first.
+   * `page` counts from 0; `total` is the session's image count. With no
+   * session folder, returns no files.
    */
-  listScanFiles: (dirPath?: string) => Promise<{
+  listScanFiles: (
+    dirPath?: string,
+    page?: number
+  ) => Promise<{
     success: boolean;
     files: Array<{
       name: string;
@@ -723,6 +728,8 @@ export interface GraviScanAPI {
       modifiedAt: string;
       folder: string;
     }>;
+    total: number;
+    page: number;
     error?: string;
   }>;
 

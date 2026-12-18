@@ -1725,11 +1725,14 @@ export function registerGraviscanHandlers(
   });
 
   /**
-   * List the current scan session's newest images (at most
-   * SCAN_FILES_LIMIT). With no session folder, returns no files.
+   * List one page (SCAN_FILES_PAGE_SIZE images) of the current scan session's
+   * images, newest first, with the session's image count. With no session
+   * folder, returns no files.
    */
-  ipcMain.handle('graviscan:list-scan-files', (_event, dirPath?: string) =>
-    listScanFilesResponse(dirPath)
+  ipcMain.handle(
+    'graviscan:list-scan-files',
+    (_event, dirPath?: string, page?: number) =>
+      listScanFilesResponse(dirPath, page)
   );
 
   /**

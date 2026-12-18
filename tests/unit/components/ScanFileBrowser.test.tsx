@@ -1,10 +1,10 @@
 /**
  * Tests for the Scan Files panel on Capture Scan.
  *
- * The panel shows the current scan session's newest files. It must not list
- * anything before a session exists, must not keep reloading while idle, must
- * never show more than 10 files, and must point operators to Browse Scans for
- * older ones without getting around the sidebar's navigation lock.
+ * The panel shows the current scan session's images, 10 per page, with
+ * Previous and Next. It must not list anything before a session exists, must
+ * not keep reloading while idle, and must point operators to Browse Scans for
+ * earlier sessions without getting around the sidebar's navigation lock.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -24,14 +24,27 @@ const SESSION = '/data/bloom/graviscan/Exp_wave0_20261217T150000';
 const listScanFiles = vi.fn();
 let scanCompleteHandler: (() => void) | null = null;
 
-function makeFiles(n: number) {
-  return Array.from({ length: n }, (_, i) => ({
-    name: `img${i}.tif`,
-    path: `/data/exp/img${i}.tif`,
-    size: 1024,
-    modifiedAt: new Date(2026, 11, 1, 12, 0, n - i).toISOString(),
-    folder: 'exp',
-  }));
+function makeFiles(n: number, from = 0) {
+  return Array.from({ length: n }, (_, j) => {
+    const i = from + j;
+    return {
+      name: `img${i}.tif`,
+      path: `/data/exp/img${i}.tif`,
+      size: 1024,
+      modifiedAt: new Date(2026, 11, 1, 12, 0, 59 - (i % 60)).toISOString(),
+      folder: 'exp',
+    };
+  });
+}
+
+/** Stand-in for the main process: a session of `total` images, paged by 10. */
+function sessionOf(total: number) {
+  return async (_dir: string, page = 0) => {
+    const last = Math.max(0, Math.ceil(total / 10) - 1);
+    const p = Math.min(page, last);
+    const count = Math.max(0, Math.min(10, total - p * 10));
+    return { success: true, files: makeFiles(count, p * 10), total, page: p };
+  };
 }
 
 function renderPanel(
@@ -66,12 +79,25 @@ async function flush() {
   });
 }
 
+async function clickAndFlush(label: string) {
+  fireEvent.click(screen.getByText(label));
+  await flush();
+}
+
+function shownNames() {
+  return screen.getAllByText(/^img\d+\.tif$/).map((el) => el.textContent);
+}
+
+function range(from: number, to: number) {
+  return Array.from({ length: to - from }, (_, i) => `img${from + i}.tif`);
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   uploadStatus = 'idle';
   scanCompleteHandler = null;
   listScanFiles.mockReset();
-  listScanFiles.mockResolvedValue({ success: true, files: makeFiles(3) });
+  listScanFiles.mockImplementation(sessionOf(3));
   Object.defineProperty(window, 'electron', {
     value: {
       graviscan: {
@@ -124,7 +150,7 @@ describe('ScanFileBrowser', () => {
   });
 
   it('shows the empty-session message when the session has no images yet', async () => {
-    listScanFiles.mockResolvedValue({ success: true, files: [] });
+    listScanFiles.mockImplementation(sessionOf(0));
     renderPanel();
     await flush();
 
@@ -138,7 +164,7 @@ describe('ScanFileBrowser', () => {
     await flush();
 
     expect(listScanFiles).toHaveBeenCalledTimes(1);
-    expect(listScanFiles).toHaveBeenCalledWith(SESSION);
+    expect(listScanFiles).toHaveBeenCalledWith(SESSION, 0);
     expect(screen.getByText('img0.tif')).toBeInTheDocument();
   });
 
@@ -163,7 +189,7 @@ describe('ScanFileBrowser', () => {
     });
 
     expect(listScanFiles).toHaveBeenCalledTimes(4);
-    expect(listScanFiles).toHaveBeenLastCalledWith('/data/exp');
+    expect(listScanFiles).toHaveBeenLastCalledWith('/data/exp', 0);
   });
 
   it('stops reloading when the scan ends', async () => {
@@ -202,28 +228,134 @@ describe('ScanFileBrowser', () => {
     await flush();
 
     expect(listScanFiles).toHaveBeenCalledTimes(1);
-    expect(listScanFiles).toHaveBeenLastCalledWith('/data/new-session');
+    expect(listScanFiles).toHaveBeenLastCalledWith('/data/new-session', 0);
 
     rerenderWith({ sessionDir: '/data/next-session' });
     await flush();
 
     expect(listScanFiles).toHaveBeenCalledTimes(2);
-    expect(listScanFiles).toHaveBeenLastCalledWith('/data/next-session');
+    expect(listScanFiles).toHaveBeenLastCalledWith('/data/next-session', 0);
   });
 
-  it('never shows more than 10 files', async () => {
-    listScanFiles.mockResolvedValue({ success: true, files: makeFiles(25) });
+  it('shows the first 10 images and the session count', async () => {
+    listScanFiles.mockImplementation(sessionOf(25));
     renderPanel();
     await flush();
 
-    expect(screen.getAllByText(/^img\d+\.tif$/)).toHaveLength(10);
+    expect(shownNames()).toEqual(range(0, 10));
+    expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Images 1–10 of 25 in this\s+session/)
+    ).toBeInTheDocument();
   });
 
-  it('says only the latest 10 are shown and links to Browse Scans', async () => {
+  it('pages through the session with Next and Previous', async () => {
+    listScanFiles.mockImplementation(sessionOf(25));
     renderPanel();
     await flush();
 
-    expect(screen.getByText('Showing the latest 10 files')).toBeInTheDocument();
+    expect(screen.getByText('Previous')).toBeDisabled();
+
+    await clickAndFlush('Next');
+    expect(listScanFiles).toHaveBeenLastCalledWith(SESSION, 1);
+    expect(shownNames()).toEqual(range(10, 20));
+    expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
+
+    await clickAndFlush('Next');
+    expect(shownNames()).toEqual(range(20, 25));
+    expect(
+      screen.getByText(/Images 21–25 of 25 in this\s+session/)
+    ).toBeInTheDocument();
+    expect(screen.getByText('Next')).toBeDisabled();
+
+    await clickAndFlush('Previous');
+    expect(listScanFiles).toHaveBeenLastCalledWith(SESSION, 1);
+    expect(shownNames()).toEqual(range(10, 20));
+  });
+
+  it('disables both buttons when the session fits on one page', async () => {
+    renderPanel();
+    await flush();
+
+    expect(screen.getByText('Previous')).toBeDisabled();
+    expect(screen.getByText('Next')).toBeDisabled();
+  });
+
+  it('keeps the page it is on while polling during a scan', async () => {
+    listScanFiles.mockImplementation(sessionOf(25));
+    renderPanel({ isScanning: true });
+    await flush();
+    await clickAndFlush('Next');
+
+    await act(async () => {
+      vi.advanceTimersByTime(4_000);
+    });
+
+    expect(listScanFiles).toHaveBeenLastCalledWith(SESSION, 1);
+    expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
+  });
+
+  it('goes back to the first page when a new session starts', async () => {
+    listScanFiles.mockImplementation(sessionOf(25));
+    const { rerenderWith } = renderPanel();
+    await flush();
+    await clickAndFlush('Next');
+
+    rerenderWith({ sessionDir: '/data/next-session' });
+    await flush();
+
+    expect(listScanFiles).toHaveBeenLastCalledWith('/data/next-session', 0);
+    expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+  });
+
+  it('shows the page the main process returned when asked past the end', async () => {
+    // The session shrank to one page while the operator was on page 2.
+    let total = 25;
+    listScanFiles.mockImplementation((dir: string, page?: number) =>
+      sessionOf(total)(dir, page)
+    );
+    renderPanel();
+    await flush();
+    await clickAndFlush('Next');
+
+    total = 4;
+    await act(async () => {
+      scanCompleteHandler?.();
+    });
+    await flush();
+
+    expect(screen.getByText('Page 1 of 1')).toBeInTheDocument();
+    expect(shownNames()).toEqual(range(0, 4));
+  });
+
+  it('ignores a slow reply that arrives after a newer one', async () => {
+    let releaseSlow!: (v: unknown) => void;
+    listScanFiles.mockImplementation(sessionOf(25));
+    renderPanel();
+    await flush();
+
+    // The scan-complete reload (page 1) is slow; Next (page 2) answers first.
+    listScanFiles.mockImplementationOnce(
+      () => new Promise((resolve) => (releaseSlow = resolve))
+    );
+    await act(async () => {
+      scanCompleteHandler?.();
+    });
+    await clickAndFlush('Next');
+    expect(shownNames()).toEqual(range(10, 20));
+
+    await act(async () => {
+      releaseSlow(await sessionOf(25)(SESSION, 0));
+    });
+    await flush();
+
+    expect(shownNames()).toEqual(range(10, 20));
+  });
+
+  it('links to Browse Scans', async () => {
+    renderPanel();
+    await flush();
+
     fireEvent.click(screen.getByText('See all scans in Browse Scans'));
     expect(screen.getByText('Browse Scans page')).toBeInTheDocument();
   });
