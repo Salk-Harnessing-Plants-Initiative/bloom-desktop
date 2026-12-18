@@ -19,8 +19,12 @@ import {
   downloadExperimentImages,
   type DownloadDbLike,
   type DownloadDeps,
+  WAVE_REQUIRED_MESSAGE,
 } from '../../src/main/graviscan-download';
-import type { DownloadProgress } from '../../src/types/graviscan';
+import type {
+  DownloadImagesParams,
+  DownloadProgress,
+} from '../../src/types/graviscan';
 
 const TEMP_PREFIX = 'bloom-test-dl-';
 const PLENTY_OF_SPACE = { freeBytes: 1e12, totalBytes: 2e12 };
@@ -230,19 +234,32 @@ describe('downloadExperimentImages', () => {
       image: path.join(srcDir, 'gone.tif'), // in the database, not on disk
     });
 
-    const result = await downloadExperimentImages(deps(), {
+    const wave1 = await downloadExperimentImages(deps(), {
       experimentId: exp.id,
       experimentName: 'GA-Root',
+      waveNumber: 1,
+    });
+    const wave2 = await downloadExperimentImages(deps(), {
+      experimentId: exp.id,
+      experimentName: 'GA-Root',
+      waveNumber: 2,
     });
 
-    expect(result).toMatchObject({
-      success: false,
-      total: 4,
-      copied: 3,
+    expect(wave1).toEqual({
+      success: true,
+      total: 2,
+      copied: 2,
+      errors: [],
       savedTo: path.join(downloadsDir, 'GA-Root'),
     });
-    expect(result.errors).toHaveLength(1);
-    expect(result.errors[0]).toMatch(/^gone\.tif: /);
+    expect(wave2).toMatchObject({
+      success: false,
+      total: 2,
+      copied: 1,
+      savedTo: path.join(downloadsDir, 'GA-Root'),
+    });
+    expect(wave2.errors).toHaveLength(1);
+    expect(wave2.errors[0]).toMatch(/^gone\.tif: /);
 
     expect(fs.readdirSync(path.join(downloadsDir, 'GA-Root')).sort()).toEqual([
       'wave_1',
@@ -283,6 +300,40 @@ describe('downloadExperimentImages', () => {
       'experiment,wave_number,plate_id,accession,transplant_date,custom_note\n' +
         'GA-Root,2,P2,Ler,,\n'
     );
+  });
+
+  it('refuses a download without one valid wave, and writes nothing', async () => {
+    const exp = await db.experiment.create({
+      data: {
+        name: 'Exp',
+        species: 'Arabidopsis',
+        experiment_type: 'graviscan',
+      },
+    });
+    await addScan(exp.id, {
+      wave: 1,
+      plate: '00',
+      capture: '2026-12-01T10:00:00Z',
+      image: sourceFile('w1.tif'),
+    });
+    const inFlight = new Set<string>();
+    // Callers that get around the type: no wave, null, a fraction, negative.
+    for (const waveNumber of [undefined, null, 1.5, -1, '1']) {
+      const result = await downloadExperimentImages(deps({ inFlight }), {
+        experimentId: exp.id,
+        experimentName: 'Exp',
+        waveNumber,
+      } as unknown as DownloadImagesParams);
+      expect(result).toEqual({
+        success: false,
+        total: 0,
+        copied: 0,
+        errors: [WAVE_REQUIRED_MESSAGE],
+        reason: 'wave-required',
+      });
+    }
+    expect(inFlight.size).toBe(0);
+    expect(fs.readdirSync(downloadsDir)).toEqual([]);
   });
 
   it('downloads only the wave asked for', async () => {
@@ -341,6 +392,7 @@ describe('downloadExperimentImages', () => {
     const result = await downloadExperimentImages(deps({ db: counting }), {
       experimentId: exp.id,
       experimentName: 'Big',
+      waveNumber: 0,
     });
 
     expect(result).toMatchObject({ success: true, total: 2000, copied: 2000 });
@@ -381,6 +433,7 @@ describe('downloadExperimentImages', () => {
     const result = await downloadExperimentImages(deps({ diskSpace }), {
       experimentId: exp.id,
       experimentName: 'Exp',
+      waveNumber: 0,
     });
 
     expect(result).toMatchObject({
@@ -419,6 +472,7 @@ describe('downloadExperimentImages', () => {
     const result = await downloadExperimentImages(deps({ diskSpace }), {
       experimentId: exp.id,
       experimentName: 'Exp',
+      waveNumber: 0,
     });
 
     expect(result.reason).toBe('not-enough-space');
@@ -429,7 +483,7 @@ describe('downloadExperimentImages', () => {
 
     const result = await downloadExperimentImages(
       deps({ isScanActive: () => true }),
-      { experimentId: exp.id, experimentName: 'Exp' }
+      { experimentId: exp.id, experimentName: 'Exp', waveNumber: 0 }
     );
 
     expect(result).toMatchObject({
@@ -456,17 +510,19 @@ describe('downloadExperimentImages', () => {
 
     const first = downloadExperimentImages(
       deps({ inFlight, copyFile: slowCopy }),
-      { experimentId: a.id, experimentName: 'A' }
+      { experimentId: a.id, experimentName: 'A', waveNumber: 0 }
     );
     await copyStarted;
 
     const again = await downloadExperimentImages(deps({ inFlight }), {
       experimentId: a.id,
       experimentName: 'A',
+      waveNumber: 0,
     });
     const other = await downloadExperimentImages(deps({ inFlight }), {
       experimentId: b.id,
       experimentName: 'B',
+      waveNumber: 0,
     });
     release();
 
@@ -492,7 +548,7 @@ describe('downloadExperimentImages', () => {
             throw new Error('disk unplugged');
           },
         }),
-        { experimentId: exp.id, experimentName: 'Exp' }
+        { experimentId: exp.id, experimentName: 'Exp', waveNumber: 0 }
       )
     ).rejects.toThrow('disk unplugged');
     expect(inFlight.size).toBe(0);
@@ -500,6 +556,7 @@ describe('downloadExperimentImages', () => {
     const retry = await downloadExperimentImages(deps({ inFlight }), {
       experimentId: exp.id,
       experimentName: 'Exp',
+      waveNumber: 0,
     });
     expect(retry).toMatchObject({ success: true, copied: 2 });
   });
@@ -552,6 +609,7 @@ describe('downloadExperimentImages', () => {
     const result = await downloadExperimentImages(deps({ copyFile }), {
       experimentId: exp.id,
       experimentName: 'Exp',
+      waveNumber: 0,
     });
 
     expect(result.copied).toBe(12);
@@ -570,6 +628,7 @@ describe('downloadExperimentImages', () => {
     const result = await downloadExperimentImages(deps(), {
       experimentId: exp.id,
       experimentName: 'Empty',
+      waveNumber: 0,
     });
 
     expect(result).toMatchObject({ success: true, total: 0, copied: 0 });

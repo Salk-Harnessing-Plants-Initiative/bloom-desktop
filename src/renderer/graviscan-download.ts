@@ -1,16 +1,10 @@
 import type { DownloadImagesParams } from '../types/graviscan';
 
-/**
- * Download an experiment's images (one wave, or every wave when waveNumber is
- * left out) and tell the operator how it went.
- */
+/** Download one wave of an experiment's images and tell the operator how it went. */
 export async function downloadGraviscanImages(
   params: DownloadImagesParams
 ): Promise<void> {
-  const waveLabel =
-    params.waveNumber === undefined
-      ? ' (all waves)'
-      : ` (Wave ${params.waveNumber})`;
+  const waveLabel = ` (Wave ${params.waveNumber})`;
   try {
     const result = await window.electron.graviscan.downloadImages(params);
     const where = result.savedTo ? `\nSaved to: ${result.savedTo}` : '';

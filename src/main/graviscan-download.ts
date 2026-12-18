@@ -1,14 +1,15 @@
 /**
- * GraviScan image download: copies an experiment's images (one wave, or every
- * wave) and its metadata CSVs into <downloads>/<experiment name>/wave_N/.
+ * GraviScan image download: copies one wave of an experiment's images and its
+ * metadata CSVs into <downloads>/<experiment name>/wave_N/. Never a whole
+ * experiment: the rig's largest is ~2.5 TB, and downloads go to the system disk.
  *
  * - Scans are read DOWNLOAD_BATCH_SIZE at a time, so the main process never
  *   holds a whole experiment (the rig's largest has ~51k scans).
  * - Before anything is written, the files' sizes are added up and compared
  *   with the free space where the download goes, leaving a safety margin.
  *   Downloads go to the system disk, which also holds the app database.
- * - Refused while a scan is running, or while the same experiment is
- *   already downloading.
+ * - Refused without a wave number, while a scan is running, or while the same
+ *   experiment is already downloading.
  * - Progress is reported in bytes, at most every DOWNLOAD_PROGRESS_INTERVAL_MS.
  *
  * The folders, file names and CSVs are the same as the earlier one-query
@@ -38,6 +39,8 @@ export const SCAN_IN_PROGRESS_MESSAGE =
   'A scan is in progress. Download after it finishes.';
 export const ALREADY_DOWNLOADING_MESSAGE =
   'This experiment is already downloading.';
+export const WAVE_REQUIRED_MESSAGE =
+  'Choose one wave to download. Whole experiments are not downloaded at once.';
 
 export type DownloadDbLike = Pick<
   PrismaClient,
@@ -143,13 +146,20 @@ interface PlateRow {
 }
 
 /**
- * Download an experiment's images, or refuse before writing anything.
+ * Download one wave of an experiment's images, or refuse before writing
+ * anything.
  * Returns the same result shape as before, plus `reason` when refused.
  */
 export async function downloadExperimentImages(
   deps: DownloadDeps,
   params: DownloadImagesParams
 ): Promise<DownloadImagesResult> {
+  // The type says a wave is required; this also holds for any caller that
+  // gets around the type, so a whole experiment is never copied.
+  const wave: unknown = params.waveNumber;
+  if (typeof wave !== 'number' || !Number.isInteger(wave) || wave < 0) {
+    return refused('wave-required', WAVE_REQUIRED_MESSAGE);
+  }
   if (deps.inFlight.has(params.experimentId)) {
     return refused('already-downloading', ALREADY_DOWNLOADING_MESSAGE);
   }
@@ -179,17 +189,10 @@ async function runDownload(
     where: {
       experiment_id: params.experimentId,
       deleted: false,
-      ...(params.waveNumber !== undefined && {
-        wave_number: params.waveNumber,
-      }),
+      wave_number: params.waveNumber,
     },
     select: { id: true },
-    orderBy: [
-      { wave_number: 'asc' },
-      { capture_date: 'asc' },
-      { plate_index: 'asc' },
-      { id: 'asc' },
-    ],
+    orderBy: [{ capture_date: 'asc' }, { plate_index: 'asc' }, { id: 'asc' }],
   });
   if (idRows.length === 0) {
     return { success: true, total: 0, copied: 0, errors: [], savedTo: expDir };
@@ -267,7 +270,7 @@ async function runDownload(
     deps.onProgress?.({
       experimentId: params.experimentId,
       experimentName: params.experimentName,
-      ...(params.waveNumber !== undefined && { waveNumber: params.waveNumber }),
+      waveNumber: params.waveNumber,
       filesDone,
       filesTotal,
       bytesDone,

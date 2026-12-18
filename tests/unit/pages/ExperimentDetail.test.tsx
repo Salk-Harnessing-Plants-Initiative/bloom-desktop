@@ -25,20 +25,12 @@ import type {
   ExperimentDetailHeader,
   ExperimentImageRow,
   ExperimentImagesQuery,
-  DownloadProgress,
 } from '../../../src/types/graviscan';
 
 const getExperimentDetail = vi.fn();
 const listExperimentImages = vi.fn();
 const readScanImage = vi.fn();
 const downloadImages = vi.fn();
-let emitProgress: (progress: DownloadProgress) => void = () => {};
-const onDownloadProgress = vi.fn(
-  (callback: (progress: DownloadProgress) => void) => {
-    emitProgress = callback;
-    return () => {};
-  }
-);
 
 const HEADER: ExperimentDetailHeader = {
   id: 'exp-1',
@@ -142,7 +134,7 @@ beforeEach(() => {
           listFiles: vi.fn().mockResolvedValue({ success: true, data: [] }),
         },
       },
-      graviscan: { readScanImage, downloadImages, onDownloadProgress },
+      graviscan: { readScanImage, downloadImages },
     },
     writable: true,
     configurable: true,
@@ -239,118 +231,12 @@ describe('ExperimentDetail', () => {
     }
   });
 
-  it('downloads every wave of the experiment in one click', async () => {
+  it('offers no way to download the whole experiment at once', async () => {
     renderPage();
-    const button = await screen.findByRole('button', {
-      name: 'Download all waves',
-    });
+    await screen.findAllByTestId('image-row');
 
-    fireEvent.click(button);
-
-    await waitFor(() =>
-      expect(window.alert).toHaveBeenCalledWith(
-        'Downloaded 25 of 25 images (all waves).\nSaved to: /home/op/Downloads/GA-Root'
-      )
-    );
-    expect(downloadImages).toHaveBeenCalledWith({
-      experimentId: 'exp-1',
-      experimentName: 'GA-Root',
-    });
-  });
-
-  it('says so when the download fails outright', async () => {
-    downloadImages.mockRejectedValue(new Error('disk full'));
-    renderPage();
-
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Download all waves' })
-    );
-
-    await waitFor(() =>
-      expect(window.alert).toHaveBeenCalledWith('Download failed: disk full')
-    );
-    expect(
-      screen.getByRole('button', { name: 'Download all waves' })
-    ).toBeEnabled();
-  });
-
-  it('shows the progress of its own all-waves download, and not of others', async () => {
-    renderPage();
-    await screen.findByRole('button', { name: 'Download all waves' });
-    const progress = {
-      experimentName: 'GA-Root',
-      filesDone: 1234,
-      filesTotal: 1720,
-      bytesDone: 12.3e9,
-      bytesTotal: 86e9,
-    };
-
-    act(() => emitProgress({ ...progress, experimentId: 'exp-2' }));
-    act(() =>
-      emitProgress({ ...progress, experimentId: 'exp-1', waveNumber: 2 })
-    );
-    expect(screen.queryByTestId('download-progress')).toBeNull();
-
-    act(() => emitProgress({ ...progress, experimentId: 'exp-1' }));
-    const bar = screen.getByTestId('download-progress');
-    expect(bar).toHaveTextContent(
-      '14% · 1,234 of 1,720 files · 12.3 GB of 86.0 GB'
-    );
-    expect(screen.getByRole('button', { name: 'Downloading…' })).toBeDisabled();
-
-    act(() =>
-      emitProgress({
-        ...progress,
-        experimentId: 'exp-1',
-        filesDone: 1720,
-        bytesDone: 86e9,
-      })
-    );
-    expect(screen.queryByTestId('download-progress')).toBeNull();
-    expect(
-      screen.getByRole('button', { name: 'Download all waves' })
-    ).toBeEnabled();
-  });
-
-  it('keeps Download all waves disabled until the download ends', async () => {
-    let finish!: (value: unknown) => void;
-    downloadImages.mockReturnValue(
-      new Promise((resolve) => (finish = resolve))
-    );
-    renderPage();
-
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Download all waves' })
-    );
-
-    expect(screen.getByRole('button', { name: 'Downloading…' })).toBeDisabled();
-    await act(async () =>
-      finish({ success: true, total: 1, copied: 1, errors: [] })
-    );
-    expect(
-      screen.getByRole('button', { name: 'Download all waves' })
-    ).toBeEnabled();
-  });
-
-  it('says why a download was refused', async () => {
-    const message =
-      'Not enough disk space: this download needs 86.0 GB, 99.0 GB is free and 46.8 GB must stay free.';
-    downloadImages.mockResolvedValue({
-      success: false,
-      total: 0,
-      copied: 0,
-      errors: [message],
-      reason: 'not-enough-space',
-      neededBytes: 86e9,
-      freeBytes: 99e9,
-    });
-    renderPage();
-
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Download all waves' })
-    );
-
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith(message));
+    expect(screen.queryByRole('button', { name: /download/i })).toBeNull();
+    expect(downloadImages).not.toHaveBeenCalled();
   });
 
   it('marks the experiment as needing review in the header, from the plates it already has', async () => {

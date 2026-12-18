@@ -417,11 +417,7 @@ export function BrowseGraviScans() {
           {[...downloads.entries()].map(([key, download]) => (
             <DownloadProgressBar
               key={key}
-              label={`Downloading ${download.progress.experimentName}, ${
-                download.progress.waveNumber === undefined
-                  ? 'all waves'
-                  : `wave ${download.progress.waveNumber}`
-              }`}
+              label={`Downloading ${download.progress.experimentName}, wave ${download.progress.waveNumber}`}
               download={download}
             />
           ))}

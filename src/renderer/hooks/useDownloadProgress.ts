@@ -14,9 +14,9 @@ export interface RunningDownload {
   bytesAtSeen: number;
 }
 
-/** One download per experiment and wave ('all' for every wave). */
-export function downloadKey(experimentId: string, waveNumber?: number) {
-  return `${experimentId}:${waveNumber ?? 'all'}`;
+/** One download per experiment and wave. */
+export function downloadKey(experimentId: string, waveNumber: number) {
+  return `${experimentId}:${waveNumber}`;
 }
 
 export function useDownloadProgress(): Map<string, RunningDownload> {

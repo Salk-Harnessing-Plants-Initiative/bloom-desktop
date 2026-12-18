@@ -480,15 +480,17 @@ export interface ResetUsbResult {
 export interface DownloadImagesParams {
   experimentId: string;
   experimentName: string;
-  /** One wave; every wave when left out. */
-  waveNumber?: number;
+  /** The wave to download. Downloads are always one wave at a time: a whole
+   * experiment can be terabytes, far more than the downloads disk holds. */
+  waveNumber: number;
 }
 
 /** Why a download was refused before anything was written. */
 export type DownloadRefusalReason =
   | 'not-enough-space'
   | 'scan-in-progress'
-  | 'already-downloading';
+  | 'already-downloading'
+  | 'wave-required';
 
 export interface DownloadImagesResult {
   success: boolean;
@@ -507,7 +509,7 @@ export interface DownloadImagesResult {
 export interface DownloadProgress {
   experimentId: string;
   experimentName: string;
-  waveNumber?: number;
+  waveNumber: number;
   filesDone: number;
   filesTotal: number;
   bytesDone: number;

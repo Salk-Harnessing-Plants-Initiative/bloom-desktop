@@ -193,6 +193,41 @@ describe('BrowseGraviScans', () => {
     );
   });
 
+  it('says why a download was refused', async () => {
+    const message =
+      'Not enough disk space: this download needs 86.0 GB, 99.0 GB is free and 46.8 GB must stay free.';
+    downloadImages.mockResolvedValue({
+      success: false,
+      total: 0,
+      copied: 0,
+      errors: [message],
+      reason: 'not-enough-space',
+      neededBytes: 86e9,
+      freeBytes: 99e9,
+    });
+    renderPage();
+    await screen.findAllByTestId('wave-row');
+
+    fireEvent.click(screen.getAllByText('Download')[1]);
+
+    await waitFor(() => expect(window.alert).toHaveBeenCalledWith(message));
+  });
+
+  it('says so when the download fails outright', async () => {
+    downloadImages.mockRejectedValue(new Error('disk full'));
+    renderPage();
+    await screen.findAllByTestId('wave-row');
+
+    fireEvent.click(screen.getAllByText('Download')[1]);
+
+    await waitFor(() =>
+      expect(window.alert).toHaveBeenCalledWith('Download failed: disk full')
+    );
+    expect(
+      screen.getAllByRole('button', { name: 'Download' })[1]
+    ).toBeEnabled();
+  });
+
   it("disables a row's Download while its download runs", async () => {
     let finish!: (value: unknown) => void;
     downloadImages.mockReturnValue(
