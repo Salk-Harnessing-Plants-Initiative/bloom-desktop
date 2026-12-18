@@ -71,7 +71,8 @@ afterEach(async () => {
 function deps(overrides: Partial<DownloadDeps> = {}): DownloadDeps {
   return {
     db,
-    downloadsDir,
+    chooseFolder: async () => downloadsDir,
+    checkFolder: async () => null,
     resolvePath: (p) => (p.includes('unresolvable') ? null : p),
     isScanActive: () => false,
     inFlight: new Set(),
@@ -424,9 +425,9 @@ describe('downloadExperimentImages', () => {
         image: sourceFile(name, 1000),
       });
     }
-    // 20 GB must stay free; 500 bytes over that is not enough for 3,000.
+    // 1 GB must stay free; 500 bytes over that is not enough for 3,000.
     const diskSpace = async () => ({
-      freeBytes: 20e9 + 500,
+      freeBytes: 1e9 + 500,
       totalBytes: 100e9,
     });
 
@@ -440,34 +441,18 @@ describe('downloadExperimentImages', () => {
       success: false,
       reason: 'not-enough-space',
       neededBytes: 3000,
-      freeBytes: 20e9 + 500,
+      freeBytes: 1e9 + 500,
       copied: 0,
     });
     expect(result.errors[0]).toBe(
-      'Not enough disk space: this download needs 0.0 GB, 20.0 GB is free and 20.0 GB must stay free.'
+      'Not enough space on the drive: this wave needs 0.0 GB and 1.0 GB is free (1.0 GB is kept free).'
     );
     expect(fs.readdirSync(downloadsDir)).toEqual([]);
   });
 
-  it('keeps 10% of a large disk free', async () => {
-    const exp = await db.experiment.create({
-      data: {
-        name: 'Exp',
-        species: 'Arabidopsis',
-        experiment_type: 'graviscan',
-      },
-    });
-    await addScan(exp.id, {
-      wave: 0,
-      plate: '00',
-      capture: '2026-12-01T10:00:00Z',
-      image: sourceFile('a.tif', 1000),
-    });
-    // 10% of 1 TB is 100 GB, more than the 20 GB minimum.
-    const diskSpace = async () => ({
-      freeBytes: 100e9 + 999,
-      totalBytes: 1e12,
-    });
+  it('downloads when the files and 1 GB still fit on the drive', async () => {
+    const exp = await bigExperiment('Exp', 3);
+    const diskSpace = async () => ({ freeBytes: 1e9 + 30, totalBytes: 2e9 });
 
     const result = await downloadExperimentImages(deps({ diskSpace }), {
       experimentId: exp.id,
@@ -475,7 +460,7 @@ describe('downloadExperimentImages', () => {
       waveNumber: 0,
     });
 
-    expect(result.reason).toBe('not-enough-space');
+    expect(result).toMatchObject({ success: true, copied: 3 });
   });
 
   it('refuses while a scan is in progress, and writes nothing', async () => {
@@ -494,7 +479,7 @@ describe('downloadExperimentImages', () => {
     expect(fs.readdirSync(downloadsDir)).toEqual([]);
   });
 
-  it('refuses a second download of the same experiment, but not of another', async () => {
+  it('refuses any second download while one is running', async () => {
     const a = await bigExperiment('A', 2);
     const b = await bigExperiment('B', 2);
     const inFlight = new Set<string>();
@@ -531,7 +516,10 @@ describe('downloadExperimentImages', () => {
       reason: 'already-downloading',
       errors: [ALREADY_DOWNLOADING_MESSAGE],
     });
-    expect(other).toMatchObject({ success: true, copied: 2 });
+    expect(other).toMatchObject({
+      success: false,
+      reason: 'already-downloading',
+    });
     expect(await first).toMatchObject({ success: true, copied: 2 });
     expect(inFlight.size).toBe(0);
   });
@@ -561,8 +549,7 @@ describe('downloadExperimentImages', () => {
     expect(retry).toMatchObject({ success: true, copied: 2 });
   });
 
-  it('reports progress in bytes for its experiment and wave, at most every 250 ms', async () => {
-    expect(DOWNLOAD_PROGRESS_INTERVAL_MS).toBe(250);
+  it(`reports progress in bytes for its experiment and wave, at most every ${DOWNLOAD_PROGRESS_INTERVAL_MS} ms`, async () => {
     const exp = await bigExperiment('Exp', 20);
     const events: DownloadProgress[] = [];
     let clock = 0;
@@ -582,8 +569,11 @@ describe('downloadExperimentImages', () => {
       filesTotal: 20,
       bytesDone: 0,
       bytesTotal: 200,
+      done: false,
     });
+    expect(events.filter((e) => e.done)).toHaveLength(1);
     expect(events.at(-1)).toMatchObject({
+      done: true,
       filesDone: 20,
       filesTotal: 20,
       bytesDone: 200,
@@ -614,6 +604,75 @@ describe('downloadExperimentImages', () => {
 
     expect(result.copied).toBe(12);
     expect(most).toBe(DOWNLOAD_COPY_CONCURRENCY);
+  });
+
+  it('writes nothing when the operator cancels the folder dialog', async () => {
+    const exp = await bigExperiment('Exp', 2);
+    const inFlight = new Set<string>();
+
+    const result = await downloadExperimentImages(
+      deps({ inFlight, chooseFolder: async () => null }),
+      { experimentId: exp.id, experimentName: 'Exp', waveNumber: 0 }
+    );
+
+    expect(result).toEqual({
+      success: false,
+      total: 0,
+      copied: 0,
+      errors: [],
+      reason: 'cancelled',
+    });
+    expect(inFlight.size).toBe(0);
+    expect(fs.readdirSync(downloadsDir)).toEqual([]);
+  });
+
+  it('refuses a folder that is not on an external drive, and writes nothing', async () => {
+    const exp = await bigExperiment('Exp', 2);
+    const checked: string[] = [];
+    const checkFolder = async (dir: string) => {
+      checked.push(dir);
+      return 'Choose a folder on a USB drive.';
+    };
+
+    const result = await downloadExperimentImages(deps({ checkFolder }), {
+      experimentId: exp.id,
+      experimentName: 'Exp',
+      waveNumber: 0,
+    });
+
+    expect(checked).toEqual([downloadsDir]);
+    expect(result).toMatchObject({
+      success: false,
+      reason: 'not-external',
+      errors: ['Choose a folder on a USB drive.'],
+    });
+    expect(fs.readdirSync(downloadsDir)).toEqual([]);
+  });
+
+  it('reports a write that stops part-way, and still ends the progress', async () => {
+    const exp = await bigExperiment('Exp', 3);
+    const events: DownloadProgress[] = [];
+    // The chosen folder is a file, so the wave folder can't be made.
+    const notAFolder = path.join(downloadsDir, 'drive');
+    fs.writeFileSync(notAFolder, '');
+
+    const result = await downloadExperimentImages(
+      deps({
+        chooseFolder: async () => notAFolder,
+        onProgress: (p) => events.push(p),
+      }),
+      { experimentId: exp.id, experimentName: 'Exp', waveNumber: 0 }
+    );
+
+    expect(result).toMatchObject({
+      success: false,
+      reason: 'failed',
+      total: 3,
+      copied: 0,
+      savedTo: path.join(notAFolder, 'Exp'),
+    });
+    expect(result.errors).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({ done: true, filesTotal: 3 });
   });
 
   it('returns nothing to download for an experiment with no scans', async () => {

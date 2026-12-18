@@ -1,0 +1,148 @@
+// @vitest-environment node
+/**
+ * Where a GraviScan download may be saved: only on an external drive, never
+ * on the station's own disks.
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import {
+  NOT_EXTERNAL_MESSAGE,
+  defaultDownloadFolder,
+  destinationProblem,
+  externalMountRoots,
+} from '../../src/main/graviscan-download-destination';
+import { diskSpaceOf } from '../../src/main/graviscan-download';
+
+const TEMP_PREFIX = 'bloom-test-dest-';
+
+let root: string;
+let mountRoot: string;
+let drive: string;
+let systemDir: string;
+
+/** Remove only a folder this file created. */
+function removeOwnTempDir(dir: string) {
+  const resolved = path.resolve(dir);
+  if (
+    path.dirname(resolved) === fs.realpathSync(os.tmpdir()) &&
+    path.basename(resolved).startsWith(TEMP_PREFIX)
+  ) {
+    fs.rmSync(resolved, { recursive: true, force: true });
+  }
+}
+
+beforeEach(() => {
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), TEMP_PREFIX)));
+  mountRoot = path.join(root, 'media');
+  drive = path.join(mountRoot, 'op', 'LAB_USB');
+  systemDir = path.join(root, 'home', '.bloom');
+  fs.mkdirSync(drive, { recursive: true });
+  fs.mkdirSync(systemDir, { recursive: true });
+});
+
+afterEach(() => removeOwnTempDir(root));
+
+/** Everything on the drive is disk 1; everything else is the system disk. */
+const deviceOf = async (p: string) =>
+  p === drive || p.startsWith(drive + path.sep) ? 1 : 2;
+
+const check = () => ({
+  mountRoots: [mountRoot],
+  protectedDirs: [systemDir],
+  deviceOf,
+});
+
+describe('destinationProblem', () => {
+  it('accepts a folder on a mounted external drive', async () => {
+    const folder = path.join(drive, 'project-x');
+    fs.mkdirSync(folder);
+
+    expect(await destinationProblem(folder, check())).toBeNull();
+  });
+
+  it('refuses a folder outside the drive mount folders, even on its own disk', async () => {
+    // e.g. a second internal disk mounted at /mnt.
+    const otherDisk = path.join(root, 'mnt', 'disk2');
+    fs.mkdirSync(otherDisk, { recursive: true });
+    const ownDisk = async (p: string) =>
+      p.startsWith(otherDisk) ? 3 : deviceOf(p);
+
+    expect(
+      await destinationProblem(otherDisk, { ...check(), deviceOf: ownDisk })
+    ).toBe(NOT_EXTERNAL_MESSAGE);
+    expect(await destinationProblem(systemDir, check())).toBe(
+      NOT_EXTERNAL_MESSAGE
+    );
+  });
+
+  it('refuses the mount folder itself, which is on the system disk', async () => {
+    expect(await destinationProblem(path.join(mountRoot, 'op'), check())).toBe(
+      NOT_EXTERNAL_MESSAGE
+    );
+  });
+
+  it('refuses a folder under the mount folders that is on a protected disk', async () => {
+    // e.g. an internal disk mounted under /media: same disk as the database.
+    const internal = path.join(mountRoot, 'op', 'INTERNAL');
+    fs.mkdirSync(internal);
+
+    expect(await destinationProblem(internal, check())).toBe(
+      NOT_EXTERNAL_MESSAGE
+    );
+  });
+
+  it('says so when the folder is gone, e.g. the drive was unplugged', async () => {
+    const gone = path.join(mountRoot, 'op', 'UNPLUGGED');
+
+    expect(await destinationProblem(gone, check())).toBe(
+      `The folder ${gone} can't be opened. Is the drive still plugged in?`
+    );
+  });
+
+  it('checks a protected folder that does not exist yet by its nearest parent', async () => {
+    const folder = path.join(drive, 'project-x');
+    fs.mkdirSync(folder);
+
+    expect(
+      await destinationProblem(folder, {
+        ...check(),
+        protectedDirs: [path.join(systemDir, 'not', 'made', 'yet')],
+      })
+    ).toBeNull();
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'follows a link on the drive to where it really points',
+    async () => {
+      const link = path.join(drive, 'to-home');
+      fs.symlinkSync(systemDir, link);
+
+      expect(await destinationProblem(link, check())).toBe(
+        NOT_EXTERNAL_MESSAGE
+      );
+    }
+  );
+});
+
+describe('drive folders by platform', () => {
+  it('uses the Linux desktop mount folders on Linux, and none on Windows', () => {
+    expect(externalMountRoots('linux')).toEqual(['/media', '/run/media']);
+    expect(externalMountRoots('win32')).toEqual([]);
+    expect(defaultDownloadFolder('linux')).toBe(
+      path.join('/media', os.userInfo().username)
+    );
+  });
+});
+
+describe('diskSpaceOf', () => {
+  it('reads the real free and total space, from the nearest existing folder', async () => {
+    for (const dir of [root, path.join(root, 'not', 'made', 'yet')]) {
+      const space = await diskSpaceOf(dir);
+      expect(space.freeBytes).toBeGreaterThan(0);
+      expect(space.freeBytes).toBeLessThanOrEqual(space.totalBytes);
+    }
+  });
+});

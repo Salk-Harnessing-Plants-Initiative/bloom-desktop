@@ -188,6 +188,10 @@ export function BrowseGraviScans() {
     [filters, fetchWaves]
   );
 
+  // One download at a time: every row's Download waits while one runs,
+  // including while the operator is choosing a folder.
+  const downloadRunning = startedDownloads.size > 0 || downloads.size > 0;
+
   const handleDownload = useCallback(async (wave: WaveRow) => {
     const key = downloadKey(wave.experimentId, wave.waveNumber);
     setStartedDownloads((current) => new Set(current).add(key));
@@ -491,19 +495,13 @@ export function BrowseGraviScans() {
                 </button>
                 <button
                   onClick={() => handleDownload(wave)}
-                  disabled={
-                    scanActive ||
-                    startedDownloads.has(
-                      downloadKey(wave.experimentId, wave.waveNumber)
-                    ) ||
-                    downloads.has(
-                      downloadKey(wave.experimentId, wave.waveNumber)
-                    )
-                  }
+                  disabled={scanActive || downloadRunning}
                   title={
                     scanActive
                       ? 'A scan is in progress'
-                      : `Download Wave ${wave.waveNumber}`
+                      : downloadRunning
+                        ? 'Another download is running'
+                        : `Download Wave ${wave.waveNumber} to a USB drive`
                   }
                   className="px-3 py-1.5 bg-gray-100 text-gray-700 rounded text-xs font-medium hover:bg-gray-200 transition-colors border border-gray-300 disabled:opacity-50 disabled:cursor-not-allowed"
                 >

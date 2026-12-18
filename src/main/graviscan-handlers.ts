@@ -7,7 +7,8 @@
  * - Scan operations
  */
 
-import { ipcMain, app, BrowserWindow, shell } from 'electron';
+import { ipcMain, app, BrowserWindow, shell, dialog } from 'electron';
+import type { OpenDialogOptions } from 'electron';
 import { PrismaClient } from '@prisma/client';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -31,6 +32,11 @@ import { uploadAllPendingScans } from './graviscan-upload';
 import { runBoxBackup } from './box-backup';
 import { readQrCodes } from './qr-reader';
 import { downloadExperimentImages } from './graviscan-download';
+import {
+  defaultDownloadFolder,
+  destinationProblem,
+  externalMountRoots,
+} from './graviscan-download-destination';
 import type {
   DetectedScanner,
   DownloadImagesParams,
@@ -1907,7 +1913,7 @@ export function registerGraviscanHandlers(
   // Download Experiment Images
   // ============================================
 
-  // One download per experiment at a time; see graviscan-download.ts.
+  // One download at a time; see graviscan-download.ts.
   const downloadsInFlight = new Set<string>();
 
   ipcMain.handle(
@@ -1915,29 +1921,57 @@ export function registerGraviscanHandlers(
     async (_event, params: DownloadImagesParams) => {
       try {
         const mainWindow = getMainWindow?.();
+        const parent =
+          mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+        const homeDir = app.getPath('home');
         const result = await downloadExperimentImages(
           {
             db,
-            // Save directly to the user's Downloads folder. No picker dialog —
-            // one-click download. The renderer surfaces the final path.
-            downloadsDir: app.getPath('downloads'),
             resolvePath: resolveGraviScanPath,
             isScanActive: () => getScanSession()?.isActive === true,
             inFlight: downloadsInFlight,
-            onProgress: (progress) =>
-              mainWindow?.webContents.send(
-                'graviscan:download-progress',
-                progress
-              ),
+            chooseFolder: async () => {
+              const options: OpenDialogOptions = {
+                title: 'Choose a folder on a USB drive',
+                buttonLabel: 'Download here',
+                defaultPath: defaultDownloadFolder(),
+                properties: ['openDirectory', 'createDirectory'],
+              };
+              const choice = parent
+                ? await dialog.showOpenDialog(parent, options)
+                : await dialog.showOpenDialog(options);
+              return choice.canceled ? null : (choice.filePaths[0] ?? null);
+            },
+            checkFolder: (dir) =>
+              destinationProblem(dir, {
+                mountRoots: externalMountRoots(),
+                // The system disk (app database) and the image disk.
+                protectedDirs: [
+                  '/',
+                  path.join(homeDir, '.bloom'),
+                  getGraviscanOutputDir({
+                    envPath: path.join(homeDir, '.bloom', '.env'),
+                    homeDir,
+                    appPath: app.getAppPath(),
+                    isDev: process.env.NODE_ENV === 'development',
+                  }),
+                ],
+              }),
+            onProgress: (progress) => {
+              if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send(
+                  'graviscan:download-progress',
+                  progress
+                );
+              }
+            },
           },
           params
         );
-        const waveLabel =
-          params.waveNumber !== undefined ? ` (wave ${params.waveNumber})` : '';
         console.log(
           result.reason
-            ? `[GraviScan:DOWNLOAD] Refused${waveLabel}: ${result.errors[0]}`
-            : `[GraviScan:DOWNLOAD] Copied ${result.copied}/${result.total} images${waveLabel} to ${result.savedTo}`
+            ? `[GraviScan:DOWNLOAD] ${result.reason} (wave ${params.waveNumber}): ${result.errors[0] ?? ''}`
+            : `[GraviScan:DOWNLOAD] Copied ${result.copied}/${result.total} images (wave ${params.waveNumber}) to ${result.savedTo}`
         );
         return result;
       } catch (error) {

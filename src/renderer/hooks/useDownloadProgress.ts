@@ -1,7 +1,7 @@
 /**
  * Image downloads that are copying files now, from the main process's
  * graviscan:download-progress events. A download appears with its first event
- * and disappears with its last (every file done).
+ * and disappears with its last (marked `done`, however the download ended).
  */
 
 import { useEffect, useState } from 'react';
@@ -30,7 +30,7 @@ export function useDownloadProgress(): Map<string, RunningDownload> {
         setDownloads((current) => {
           const next = new Map(current);
           const key = downloadKey(progress.experimentId, progress.waveNumber);
-          if (progress.filesDone >= progress.filesTotal) {
+          if (progress.done) {
             next.delete(key);
           } else {
             const seen = current.get(key);

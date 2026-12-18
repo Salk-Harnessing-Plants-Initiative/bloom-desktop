@@ -195,7 +195,7 @@ describe('BrowseGraviScans', () => {
 
   it('says why a download was refused', async () => {
     const message =
-      'Not enough disk space: this download needs 86.0 GB, 99.0 GB is free and 46.8 GB must stay free.';
+      'Not enough space on the drive: this wave needs 86.0 GB and 50.0 GB is free (1.0 GB is kept free).';
     downloadImages.mockResolvedValue({
       success: false,
       total: 0,
@@ -203,7 +203,7 @@ describe('BrowseGraviScans', () => {
       errors: [message],
       reason: 'not-enough-space',
       neededBytes: 86e9,
-      freeBytes: 99e9,
+      freeBytes: 50e9,
     });
     renderPage();
     await screen.findAllByTestId('wave-row');
@@ -228,7 +228,69 @@ describe('BrowseGraviScans', () => {
     ).toBeEnabled();
   });
 
-  it("disables a row's Download while its download runs", async () => {
+  it('says nothing when the operator cancels the folder dialog', async () => {
+    downloadImages.mockResolvedValue({
+      success: false,
+      total: 0,
+      copied: 0,
+      errors: [],
+      reason: 'cancelled',
+    });
+    renderPage();
+    await screen.findAllByTestId('wave-row');
+
+    fireEvent.click(screen.getAllByText('Download')[1]);
+
+    await waitFor(() => expect(downloadImages).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('button', { name: 'Download' })[1]
+      ).toBeEnabled()
+    );
+    expect(window.alert).not.toHaveBeenCalled();
+  });
+
+  it('says what stopped a download part-way, and how much was copied', async () => {
+    downloadImages.mockResolvedValue({
+      success: false,
+      total: 1720,
+      copied: 600,
+      errors: ['ENOSPC: no space left on device'],
+      savedTo: '/media/op/LAB_USB/Exp 1',
+      reason: 'failed',
+    });
+    renderPage();
+    await screen.findAllByTestId('wave-row');
+
+    fireEvent.click(screen.getAllByText('Download')[1]);
+
+    await waitFor(() =>
+      expect(window.alert).toHaveBeenCalledWith(
+        'Download stopped (Wave 1): ENOSPC: no space left on device\n600 of 1720 images were copied before it stopped.\nSaved to: /media/op/LAB_USB/Exp 1'
+      )
+    );
+  });
+
+  it('shows the error, not "No image files found", when the download errors', async () => {
+    downloadImages.mockResolvedValue({
+      success: false,
+      total: 0,
+      copied: 0,
+      errors: ['database is locked'],
+    });
+    renderPage();
+    await screen.findAllByTestId('wave-row');
+
+    fireEvent.click(screen.getAllByText('Download')[1]);
+
+    await waitFor(() =>
+      expect(window.alert).toHaveBeenCalledWith(
+        'Download failed: database is locked'
+      )
+    );
+  });
+
+  it("disables every row's Download while one download runs", async () => {
     let finish!: (value: unknown) => void;
     downloadImages.mockReturnValue(
       new Promise((resolve) => (finish = resolve))
@@ -238,15 +300,15 @@ describe('BrowseGraviScans', () => {
 
     fireEvent.click(screen.getAllByText('Download')[1]);
 
-    const buttons = screen.getAllByRole('button', { name: 'Download' });
-    expect(buttons[1]).toBeDisabled();
-    expect(buttons[0]).toBeEnabled();
+    for (const button of screen.getAllByRole('button', { name: 'Download' })) {
+      expect(button).toBeDisabled();
+    }
     await act(async () =>
       finish({ success: true, total: 1, copied: 1, errors: [] })
     );
-    expect(
-      screen.getAllByRole('button', { name: 'Download' })[1]
-    ).toBeEnabled();
+    for (const button of screen.getAllByRole('button', { name: 'Download' })) {
+      expect(button).toBeEnabled();
+    }
   });
 
   it('disables Download while a scan is in progress', async () => {
@@ -263,28 +325,37 @@ describe('BrowseGraviScans', () => {
     });
   });
 
-  it('shows a progress bar for each download copying now', async () => {
+  it('shows the running download as a bar until its last event', async () => {
     renderPage();
     await screen.findAllByTestId('wave-row');
+    const progress = {
+      experimentId: 'exp-1',
+      experimentName: 'Exp 1',
+      waveNumber: 1,
+      filesDone: 430,
+      filesTotal: 1720,
+      bytesDone: 21.5e9,
+      bytesTotal: 86e9,
+      done: false,
+    };
 
-    act(() =>
-      emitProgress({
-        experimentId: 'exp-1',
-        experimentName: 'Exp 1',
-        waveNumber: 1,
-        filesDone: 430,
-        filesTotal: 1720,
-        bytesDone: 21.5e9,
-        bytesTotal: 86e9,
-      })
-    );
+    act(() => emitProgress(progress));
 
     expect(
       screen.getByRole('progressbar', { name: 'Downloading Exp 1, wave 1' })
     ).toHaveAttribute('aria-valuenow', '25');
-    expect(
-      screen.getAllByRole('button', { name: 'Download' })[1]
-    ).toBeDisabled();
+    for (const button of screen.getAllByRole('button', { name: 'Download' })) {
+      expect(button).toBeDisabled();
+    }
+
+    // The last event ends the bar even when not every file was done, e.g.
+    // the drive was unplugged.
+    act(() => emitProgress({ ...progress, filesDone: 600, done: true }));
+
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    for (const button of screen.getAllByRole('button', { name: 'Download' })) {
+      expect(button).toBeEnabled();
+    }
   });
 
   it('asks for the page clicked', async () => {

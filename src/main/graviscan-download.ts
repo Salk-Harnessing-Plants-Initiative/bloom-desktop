@@ -1,19 +1,20 @@
 /**
  * GraviScan image download: copies one wave of an experiment's images and its
- * metadata CSVs into <downloads>/<experiment name>/wave_N/. Never a whole
- * experiment: the rig's largest is ~2.5 TB, and downloads go to the system disk.
+ * metadata CSVs into <chosen folder>/<experiment name>/wave_N/. Never a whole
+ * experiment: the rig's largest is ~2.5 TB.
  *
- * - Scans are read DOWNLOAD_BATCH_SIZE at a time, so the main process never
- *   holds a whole experiment (the rig's largest has ~51k scans).
+ * - The operator chooses the folder, and it must be on an external drive (see
+ *   graviscan-download-destination.ts), never on the station's own disks.
+ * - Scans are read DOWNLOAD_BATCH_SIZE at a time. One wave's rows are kept in
+ *   memory (the rig's largest wave is ~1,720 scans).
  * - Before anything is written, the files' sizes are added up and compared
- *   with the free space where the download goes, leaving a safety margin.
- *   Downloads go to the system disk, which also holds the app database.
- * - Refused without a wave number, while a scan is running, or while the same
- *   experiment is already downloading.
- * - Progress is reported in bytes, at most every DOWNLOAD_PROGRESS_INTERVAL_MS.
+ *   with the free space on the drive.
+ * - One download at a time, and none while a scan is running.
+ * - Progress is reported in bytes, at most every DOWNLOAD_PROGRESS_INTERVAL_MS,
+ *   and always ends with an event marked `done`, even when writing fails.
  *
- * The folders, file names and CSVs are the same as the earlier one-query
- * implementation wrote.
+ * The files, file names and CSVs inside the wave folder are the same as the
+ * earlier one-query implementation wrote.
  */
 
 import * as fs from 'fs';
@@ -25,20 +26,19 @@ import type {
   DownloadProgress,
   DownloadRefusalReason,
 } from '../types/graviscan';
+import { nearestExisting } from './graviscan-download-destination';
 
 export const DOWNLOAD_BATCH_SIZE = 500;
 export const DOWNLOAD_COPY_CONCURRENCY = 4;
 export const DOWNLOAD_PROGRESS_INTERVAL_MS = 250;
 const BYTES_PER_GB = 1e9;
-/** Always leave at least this much free on the destination disk... */
-export const DOWNLOAD_MIN_FREE_BYTES = 20 * BYTES_PER_GB;
-/** ...or this fraction of the disk, whichever is larger. */
-export const DOWNLOAD_MIN_FREE_FRACTION = 0.1;
+/** Left free on the drive, so it never fills completely. */
+export const DOWNLOAD_MIN_FREE_BYTES = 1 * BYTES_PER_GB;
 
 export const SCAN_IN_PROGRESS_MESSAGE =
   'A scan is in progress. Download after it finishes.';
 export const ALREADY_DOWNLOADING_MESSAGE =
-  'This experiment is already downloading.';
+  'Another download is running. Wait for it to finish, then try again.';
 export const WAVE_REQUIRED_MESSAGE =
   'Choose one wave to download. Whole experiments are not downloaded at once.';
 
@@ -55,12 +55,15 @@ export interface DiskSpace {
 
 export interface DownloadDeps {
   db: DownloadDbLike;
-  downloadsDir: string;
   /** Where a stored image path is on disk now, or null if it can't be found. */
   resolvePath: (storedPath: string) => string | null;
   isScanActive: () => boolean;
-  /** Experiment ids with a download running, shared by every call. */
+  /** The download running now, if any. Shared by every call. */
   inFlight: Set<string>;
+  /** Asks the operator for a folder; null when they cancel. */
+  chooseFolder: () => Promise<string | null>;
+  /** Why a folder can't take the download, or null when it can. */
+  checkFolder: (dir: string) => Promise<string | null>;
   onProgress?: (progress: DownloadProgress) => void;
   diskSpace?: (dir: string) => Promise<DiskSpace>;
   copyFile?: (src: string, dest: string) => Promise<void>;
@@ -74,24 +77,13 @@ function refused(
   message: string,
   extra: Partial<DownloadImagesResult> = {}
 ): DownloadImagesResult {
-  return {
-    success: false,
-    total: 0,
-    copied: 0,
-    errors: [message],
-    reason,
-    ...extra,
-  };
+  const errors = message ? [message] : [];
+  return { success: false, total: 0, copied: 0, errors, reason, ...extra };
 }
 
-async function statfsSpace(dir: string): Promise<DiskSpace> {
-  // statfs needs a path that exists. Downloads normally does; if not, use the
-  // nearest folder above it, which is on the same disk.
-  let target = path.resolve(dir);
-  while (!fs.existsSync(target) && path.dirname(target) !== target) {
-    target = path.dirname(target);
-  }
-  const s = await fs.promises.statfs(target);
+/** Free and total bytes of the disk that holds `dir`. */
+export async function diskSpaceOf(dir: string): Promise<DiskSpace> {
+  const s = await fs.promises.statfs(await nearestExisting(dir));
   return { freeBytes: s.bavail * s.bsize, totalBytes: s.blocks * s.bsize };
 }
 
@@ -125,6 +117,8 @@ function csvCell(value: string | number | null | undefined): string {
 
 const isoDay = (date: Date | null) =>
   date ? date.toISOString().split('T')[0] : '';
+const csvLine = (cells: (string | number | null | undefined)[]) =>
+  cells.map(csvCell).join(',');
 
 const META_HEADER =
   'experiment,wave_number,plate_barcode,plate_index,grid_mode,capture_date,accession,transplant_date,custom_note,image_filename';
@@ -145,10 +139,15 @@ interface PlateRow {
   }[];
 }
 
+interface FileToCopy {
+  src: string;
+  dest: string;
+  size: number;
+}
+
 /**
- * Download one wave of an experiment's images, or refuse before writing
- * anything.
- * Returns the same result shape as before, plus `reason` when refused.
+ * Download one wave of an experiment's images to a folder the operator
+ * chooses, or refuse before writing anything.
  */
 export async function downloadExperimentImages(
   deps: DownloadDeps,
@@ -160,31 +159,96 @@ export async function downloadExperimentImages(
   if (typeof wave !== 'number' || !Number.isInteger(wave) || wave < 0) {
     return refused('wave-required', WAVE_REQUIRED_MESSAGE);
   }
-  if (deps.inFlight.has(params.experimentId)) {
+  if (deps.inFlight.size > 0) {
     return refused('already-downloading', ALREADY_DOWNLOADING_MESSAGE);
   }
   if (deps.isScanActive()) {
     return refused('scan-in-progress', SCAN_IN_PROGRESS_MESSAGE);
   }
-  deps.inFlight.add(params.experimentId);
+  const key = `${params.experimentId}:${params.waveNumber}`;
+  deps.inFlight.add(key);
   try {
-    return await runDownload(deps, params);
+    const folder = await deps.chooseFolder();
+    if (!folder) return refused('cancelled', '');
+    const problem = await deps.checkFolder(folder);
+    if (problem) return refused('not-external', problem);
+    return await runDownload(deps, params, folder);
   } finally {
-    deps.inFlight.delete(params.experimentId);
+    deps.inFlight.delete(key);
   }
+}
+
+async function wavePlates(
+  db: DownloadDbLike,
+  params: DownloadImagesParams
+): Promise<PlateRow[]> {
+  // GraviScan experiments link plates per wave; older experiments have one
+  // accession on the experiment itself.
+  const link = await db.graviExperimentWaveMetadata.findUnique({
+    where: {
+      experiment_id_wave_number: {
+        experiment_id: params.experimentId,
+        wave_number: params.waveNumber,
+      },
+    },
+    include: {
+      accession: {
+        include: { graviPlateAccessions: { include: { sections: true } } },
+      },
+    },
+  });
+  if (link) return link.accession.graviPlateAccessions;
+  const experiment = await db.experiment.findUnique({
+    where: { id: params.experimentId },
+    select: {
+      accession: {
+        select: { graviPlateAccessions: { include: { sections: true } } },
+      },
+    },
+  });
+  return experiment?.accession?.graviPlateAccessions ?? [];
+}
+
+function platesCsvs(params: DownloadImagesParams, plates: PlateRow[]) {
+  const name = params.experimentName;
+  const wave = params.waveNumber;
+  const platesRows = plates.map((plate) =>
+    csvLine([
+      name,
+      wave,
+      plate.plate_id,
+      plate.accession,
+      isoDay(plate.transplant_date),
+      plate.custom_note,
+    ])
+  );
+  const sectionsRows = plates.flatMap((plate) =>
+    (plate.sections ?? []).map((section) =>
+      csvLine([
+        name,
+        wave,
+        plate.plate_id,
+        section.plate_section_id,
+        section.plant_qr,
+        section.medium,
+      ])
+    )
+  );
+  return { platesRows, sectionsRows };
 }
 
 async function runDownload(
   deps: DownloadDeps,
-  params: DownloadImagesParams
+  params: DownloadImagesParams,
+  folder: string
 ): Promise<DownloadImagesResult> {
   const { db } = deps;
   const copyFile = deps.copyFile ?? fs.promises.copyFile;
   const now = deps.now ?? Date.now;
-  const expDir = path.join(deps.downloadsDir, params.experimentName);
+  const expDir = path.join(folder, params.experimentName);
+  const waveDir = path.join(expDir, `wave_${params.waveNumber}`);
 
-  // The ids of the scans to download, in download order. Ids only, so even a
-  // 51k-scan experiment is a small list.
+  // The wave's scan ids in download order, then the scans 500 at a time.
   const idRows = await db.graviScan.findMany({
     where: {
       experiment_id: params.experimentId,
@@ -197,73 +261,76 @@ async function runDownload(
   if (idRows.length === 0) {
     return { success: true, total: 0, copied: 0, errors: [], savedTo: expDir };
   }
-  const batches = inBatches(
+
+  const plates = await wavePlates(db, params);
+  const metaRows: string[] = [];
+  const files: FileToCopy[] = [];
+  for (const batch of inBatches(
     idRows.map((row) => row.id),
     DOWNLOAD_BATCH_SIZE
-  );
-
-  // Pass 1: how many files, and how many bytes, before writing anything.
-  let filesTotal = 0;
-  let bytesTotal = 0;
-  for (const batch of batches) {
-    const rows = await db.graviScan.findMany({
+  )) {
+    const scans = await db.graviScan.findMany({
       where: { id: { in: batch } },
-      select: { images: { select: { path: true } } },
+      select: {
+        id: true,
+        plate_barcode: true,
+        plate_index: true,
+        grid_mode: true,
+        capture_date: true,
+        transplant_date: true,
+        custom_note: true,
+        images: { select: { path: true } },
+      },
     });
-    const sources = rows
-      .flatMap((row) => row.images.map((img) => deps.resolvePath(img.path)))
-      .filter((src): src is string => src !== null);
-    filesTotal += sources.length;
-    const sizes = await Promise.all(sources.map(sizeOf));
-    bytesTotal += sizes.reduce((a, b) => a + b, 0);
+    const byId = new Map(scans.map((scan) => [scan.id, scan]));
+    const batchFiles: Omit<FileToCopy, 'size'>[] = [];
+    for (const id of batch) {
+      const scan = byId.get(id);
+      if (!scan) continue; // deleted since the ids were read
+      const accession =
+        plates.find((p) => p.plate_id === scan.plate_barcode)?.accession ?? '';
+      for (const img of scan.images) {
+        const src = deps.resolvePath(img.path);
+        if (!src) continue;
+        const filename = path.basename(src);
+        batchFiles.push({ src, dest: path.join(waveDir, filename) });
+        metaRows.push(
+          csvLine([
+            params.experimentName,
+            params.waveNumber,
+            scan.plate_barcode,
+            scan.plate_index,
+            scan.grid_mode,
+            scan.capture_date.toISOString(),
+            accession,
+            isoDay(scan.transplant_date),
+            scan.custom_note,
+            filename,
+          ])
+        );
+      }
+    }
+    const sizes = await Promise.all(batchFiles.map((f) => sizeOf(f.src)));
+    batchFiles.forEach((f, i) => files.push({ ...f, size: sizes[i] }));
   }
 
-  const space = await (deps.diskSpace ?? statfsSpace)(deps.downloadsDir);
-  const margin = Math.max(
-    DOWNLOAD_MIN_FREE_BYTES,
-    space.totalBytes * DOWNLOAD_MIN_FREE_FRACTION
-  );
-  if (bytesTotal > space.freeBytes - margin) {
+  const filesTotal = files.length;
+  const bytesTotal = files.reduce((sum, f) => sum + f.size, 0);
+  const space = await (deps.diskSpace ?? diskSpaceOf)(folder);
+  if (bytesTotal > space.freeBytes - DOWNLOAD_MIN_FREE_BYTES) {
     return refused(
       'not-enough-space',
-      `Not enough disk space: this download needs ${formatGb(bytesTotal)}, ${formatGb(space.freeBytes)} is free and ${formatGb(margin)} must stay free.`,
+      `Not enough space on the drive: this wave needs ${formatGb(bytesTotal)} and ${formatGb(space.freeBytes)} is free (${formatGb(DOWNLOAD_MIN_FREE_BYTES)} is kept free).`,
       { neededBytes: bytesTotal, freeBytes: space.freeBytes }
     );
   }
 
-  // Plates for the plates/sections CSVs and the accession column, read once.
-  // GraviScan experiments link them per wave; older experiments have one
-  // accession on the experiment itself.
-  const waveLinks = await db.graviExperimentWaveMetadata.findMany({
-    where: { experiment_id: params.experimentId },
-    include: {
-      accession: {
-        include: { graviPlateAccessions: { include: { sections: true } } },
-      },
-    },
-  });
-  const wavePlatesByWave = new Map<number, PlateRow[]>();
-  for (const link of waveLinks) {
-    wavePlatesByWave.set(link.wave_number, link.accession.graviPlateAccessions);
-  }
-  const experiment = await db.experiment.findUnique({
-    where: { id: params.experimentId },
-    select: {
-      accession: {
-        select: { graviPlateAccessions: { include: { sections: true } } },
-      },
-    },
-  });
-  const legacyPlates: PlateRow[] =
-    experiment?.accession?.graviPlateAccessions ?? [];
-
-  // Progress, in bytes, at most every DOWNLOAD_PROGRESS_INTERVAL_MS.
   let filesDone = 0;
   let bytesDone = 0;
   let copied = 0;
   const errors: string[] = [];
   let lastReport = -Infinity;
-  const report = (force: boolean) => {
+  const report = (force: boolean, done = false) => {
     const t = now();
     if (!force && t - lastReport < DOWNLOAD_PROGRESS_INTERVAL_MS) return;
     lastReport = t;
@@ -275,81 +342,39 @@ async function runDownload(
       filesTotal,
       bytesDone,
       bytesTotal,
+      done,
     });
   };
 
-  const copyAll = async (files: { src: string; dest: string }[]) => {
-    let next = 0;
-    const worker = async () => {
-      while (next < files.length) {
-        const file = files[next++];
-        const size = await sizeOf(file.src);
-        try {
-          await copyFile(file.src, file.dest);
-          copied++;
-        } catch (err) {
-          errors.push(
-            `${path.basename(file.src)}: ${err instanceof Error ? err.message : 'Copy failed'}`
-          );
-        }
-        filesDone++;
-        bytesDone += size;
-        report(false);
+  let next = 0;
+  const worker = async () => {
+    while (next < files.length) {
+      const file = files[next++];
+      try {
+        await copyFile(file.src, file.dest);
+        copied++;
+      } catch (err) {
+        errors.push(
+          `${path.basename(file.src)}: ${err instanceof Error ? err.message : 'Copy failed'}`
+        );
       }
-    };
-    await Promise.all(
-      Array.from(
-        { length: Math.min(DOWNLOAD_COPY_CONCURRENCY, files.length) },
-        worker
-      )
-    );
+      filesDone++;
+      bytesDone += file.size;
+      report(false);
+    }
   };
 
-  // Pass 2: write each wave's CSVs as its scans arrive, and copy each batch's
-  // files before reading the next batch.
   report(true);
-  let waveNumber: number | null = null;
-  let waveDir = '';
-  let wavePlates: PlateRow[] = [];
-
-  const startWave = async (wave: number) => {
-    waveNumber = wave;
-    waveDir = path.join(expDir, `wave_${wave}`);
-    wavePlates = wavePlatesByWave.get(wave) ?? legacyPlates;
+  try {
     await fs.promises.mkdir(waveDir, { recursive: true });
     await fs.promises.writeFile(
       path.join(waveDir, 'metadata.csv'),
-      META_HEADER + '\n',
+      [META_HEADER, ...metaRows].join('\n') + '\n',
       'utf-8'
     );
     // plates/sections only when there's data, so analysts don't get empty
     // files.
-    const platesRows: string[] = [];
-    const sectionsRows: string[] = [];
-    for (const plate of wavePlates) {
-      platesRows.push(
-        [
-          csvCell(params.experimentName),
-          csvCell(wave),
-          csvCell(plate.plate_id),
-          csvCell(plate.accession),
-          csvCell(isoDay(plate.transplant_date)),
-          csvCell(plate.custom_note),
-        ].join(',')
-      );
-      for (const section of plate.sections ?? []) {
-        sectionsRows.push(
-          [
-            csvCell(params.experimentName),
-            csvCell(wave),
-            csvCell(plate.plate_id),
-            csvCell(section.plate_section_id),
-            csvCell(section.plant_qr),
-            csvCell(section.medium),
-          ].join(',')
-        );
-      }
-    }
+    const { platesRows, sectionsRows } = platesCsvs(params, plates);
     if (platesRows.length > 0) {
       await fs.promises.writeFile(
         path.join(waveDir, 'plates.csv'),
@@ -364,71 +389,28 @@ async function runDownload(
         'utf-8'
       );
     }
-  };
-
-  for (const batch of batches) {
-    const scans = await db.graviScan.findMany({
-      where: { id: { in: batch } },
-      select: {
-        id: true,
-        wave_number: true,
-        plate_barcode: true,
-        plate_index: true,
-        grid_mode: true,
-        capture_date: true,
-        transplant_date: true,
-        custom_note: true,
-        images: { select: { path: true } },
-      },
-    });
-    const byId = new Map(scans.map((scan) => [scan.id, scan]));
-    const files: { src: string; dest: string }[] = [];
-    let metaRows: string[] = [];
-    const flushRows = async () => {
-      if (metaRows.length === 0) return;
-      await fs.promises.appendFile(
-        path.join(waveDir, 'metadata.csv'),
-        metaRows.join('\n') + '\n',
-        'utf-8'
-      );
-      metaRows = [];
+    await Promise.all(
+      Array.from(
+        { length: Math.min(DOWNLOAD_COPY_CONCURRENCY, files.length) },
+        worker
+      )
+    );
+  } catch (error) {
+    // Writing stopped part-way, e.g. the drive was unplugged or is full.
+    return {
+      success: false,
+      total: filesTotal,
+      copied,
+      errors: [
+        error instanceof Error ? error.message : 'Unknown error',
+        ...errors,
+      ],
+      savedTo: expDir,
+      reason: 'failed',
     };
-
-    for (const id of batch) {
-      const scan = byId.get(id);
-      if (!scan) continue; // deleted since the ids were read
-      if (scan.wave_number !== waveNumber) {
-        await flushRows();
-        await startWave(scan.wave_number);
-      }
-      const accession =
-        wavePlates.find((p) => p.plate_id === scan.plate_barcode)?.accession ??
-        '';
-      for (const img of scan.images) {
-        const src = deps.resolvePath(img.path);
-        if (!src) continue;
-        const filename = path.basename(src);
-        files.push({ src, dest: path.join(waveDir, filename) });
-        metaRows.push(
-          [
-            csvCell(params.experimentName),
-            csvCell(scan.wave_number),
-            csvCell(scan.plate_barcode),
-            csvCell(scan.plate_index),
-            csvCell(scan.grid_mode),
-            csvCell(scan.capture_date.toISOString()),
-            csvCell(accession),
-            csvCell(isoDay(scan.transplant_date)),
-            csvCell(scan.custom_note),
-            csvCell(filename),
-          ].join(',')
-        );
-      }
-    }
-    await flushRows();
-    await copyAll(files);
+  } finally {
+    report(true, true);
   }
-  report(true);
 
   return {
     success: errors.length === 0,

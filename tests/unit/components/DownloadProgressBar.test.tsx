@@ -12,6 +12,8 @@ function running(overrides: Partial<RunningDownload['progress']> = {}) {
     progress: {
       experimentId: 'exp-1',
       experimentName: 'GA-Root',
+      waveNumber: 3,
+      done: false,
       filesDone: 860,
       filesTotal: 1720,
       bytesDone: 43e9,
