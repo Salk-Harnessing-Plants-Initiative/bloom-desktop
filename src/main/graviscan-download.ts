@@ -11,11 +11,16 @@
  * - Before anything is written, the files' sizes are added up and compared
  *   with the free space on the drive.
  * - One download at a time, and none while a scan is running.
+ * - Every file is flushed to the drive before it counts as copied, so "done"
+ *   means the data is on the drive (see graviscan-download-files.ts).
+ * - If the drive itself fails (full, unplugged, read-only), the download
+ *   stops and says why; a single missing scan image doesn't stop it.
  * - Progress is reported in bytes, at most every DOWNLOAD_PROGRESS_INTERVAL_MS,
  *   and always ends with an event marked `done`, even when writing fails.
  *
  * The files, file names and CSVs inside the wave folder are the same as the
- * earlier one-query implementation wrote.
+ * earlier one-query implementation wrote. The experiment folder's name has
+ * characters USB drives refuse replaced (safeFolderName).
  */
 
 import * as fs from 'fs';
@@ -29,8 +34,17 @@ import type {
 } from '../types/graviscan';
 import {
   NO_DRIVE_MESSAGE,
+  READ_ONLY_DRIVE_MESSAGE,
   nearestExisting,
+  safeFolderName,
+  type ExternalDriveState,
 } from './graviscan-download-destination';
+import {
+  copyFileToDrive,
+  driveProblem,
+  syncFolder,
+  writeFileToDrive,
+} from './graviscan-download-files';
 
 export const DOWNLOAD_BATCH_SIZE = 500;
 export const DOWNLOAD_COPY_CONCURRENCY = 4;
@@ -65,7 +79,7 @@ export interface DownloadDeps {
   /** The download running now, if any. Shared by every call. */
   inFlight: Set<string>;
   /** Whether a drive that could take the download is plugged in. */
-  hasExternalDrive: () => Promise<boolean>;
+  externalDrive: () => Promise<ExternalDriveState>;
   /** Asks the operator for a folder; null when they cancel. */
   chooseFolder: () => Promise<string | null>;
   /** Why a folder can't take the download, or null when it can. */
@@ -175,8 +189,10 @@ export async function downloadExperimentImages(
   deps.inFlight.add(key);
   try {
     // Say so before opening a folder dialog that has nothing to choose.
-    if (!(await deps.hasExternalDrive())) {
-      return refused('no-drive', NO_DRIVE_MESSAGE);
+    const drive = await deps.externalDrive();
+    if (drive === 'none') return refused('no-drive', NO_DRIVE_MESSAGE);
+    if (drive === 'read-only') {
+      return refused('read-only-drive', READ_ONLY_DRIVE_MESSAGE);
     }
     const folder = await deps.chooseFolder();
     if (!folder) return refused('cancelled', '');
@@ -253,9 +269,10 @@ async function runDownload(
   folder: string
 ): Promise<DownloadImagesResult> {
   const { db } = deps;
-  const copyFile = deps.copyFile ?? fs.promises.copyFile;
+  const copyFile = deps.copyFile ?? copyFileToDrive;
   const now = deps.now ?? Date.now;
-  const expDir = path.join(folder, params.experimentName);
+  // The CSVs keep the real name; the folder gets one the drive accepts.
+  const expDir = path.join(folder, safeFolderName(params.experimentName));
   const waveDir = path.join(expDir, `wave_${params.waveNumber}`);
 
   // The wave's scan ids in download order, then the scans 500 at a time.
@@ -324,6 +341,13 @@ async function runDownload(
     batchFiles.forEach((f, i) => files.push({ ...f, size: sizes[i] }));
   }
 
+  // Reading the wave can take a while; check again just before writing.
+  const folderProblem = await deps.checkFolder(folder);
+  if (folderProblem) return refused('not-external', folderProblem);
+  if (deps.isScanActive()) {
+    return refused('scan-in-progress', SCAN_IN_PROGRESS_MESSAGE);
+  }
+
   const filesTotal = files.length;
   const bytesTotal = files.reduce((sum, f) => sum + f.size, 0);
   const space = await (deps.diskSpace ?? diskSpaceOf)(folder);
@@ -356,14 +380,21 @@ async function runDownload(
     });
   };
 
+  // Set when the drive itself fails; every worker then stops.
+  let stoppedBecause: string | null = null;
   let next = 0;
   const worker = async () => {
-    while (next < files.length) {
+    while (stoppedBecause === null && next < files.length) {
       const file = files[next++];
       try {
         await copyFile(file.src, file.dest);
         copied++;
       } catch (err) {
+        const cause = await driveProblem(err, waveDir, file.src);
+        if (cause) {
+          stoppedBecause ??= cause;
+          return;
+        }
         errors.push(
           `${path.basename(file.src)}: ${err instanceof Error ? err.message : 'Copy failed'}`
         );
@@ -374,29 +405,35 @@ async function runDownload(
     }
   };
 
+  const stopped = (cause: string): DownloadImagesResult => ({
+    success: false,
+    total: filesTotal,
+    copied,
+    errors: [cause, ...errors],
+    savedTo: expDir,
+    reason: 'failed',
+  });
+
   report(true);
   try {
     await fs.promises.mkdir(waveDir, { recursive: true });
-    await fs.promises.writeFile(
+    await writeFileToDrive(
       path.join(waveDir, 'metadata.csv'),
-      [META_HEADER, ...metaRows].join('\n') + '\n',
-      'utf-8'
+      [META_HEADER, ...metaRows].join('\n') + '\n'
     );
     // plates/sections only when there's data, so analysts don't get empty
     // files.
     const { platesRows, sectionsRows } = platesCsvs(params, plates);
     if (platesRows.length > 0) {
-      await fs.promises.writeFile(
+      await writeFileToDrive(
         path.join(waveDir, 'plates.csv'),
-        [PLATES_HEADER, ...platesRows].join('\n') + '\n',
-        'utf-8'
+        [PLATES_HEADER, ...platesRows].join('\n') + '\n'
       );
     }
     if (sectionsRows.length > 0) {
-      await fs.promises.writeFile(
+      await writeFileToDrive(
         path.join(waveDir, 'sections.csv'),
-        [SECTIONS_HEADER, ...sectionsRows].join('\n') + '\n',
-        'utf-8'
+        [SECTIONS_HEADER, ...sectionsRows].join('\n') + '\n'
       );
     }
     await Promise.all(
@@ -405,19 +442,16 @@ async function runDownload(
         worker
       )
     );
+    if (stoppedBecause) return stopped(stoppedBecause);
+    // The new file names, so the folder is complete on the drive.
+    await syncFolder(waveDir);
+    await syncFolder(expDir);
   } catch (error) {
     // Writing stopped part-way, e.g. the drive was unplugged or is full.
-    return {
-      success: false,
-      total: filesTotal,
-      copied,
-      errors: [
-        error instanceof Error ? error.message : 'Unknown error',
-        ...errors,
-      ],
-      savedTo: expDir,
-      reason: 'failed',
-    };
+    return stopped(
+      (await driveProblem(error, waveDir)) ??
+        (error instanceof Error ? error.message : 'Unknown error')
+    );
   } finally {
     report(true, true);
   }

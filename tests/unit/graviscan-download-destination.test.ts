@@ -13,7 +13,9 @@ import {
   defaultDownloadFolder,
   destinationProblem,
   externalMountRoots,
-  hasExternalDrive,
+  externalDriveState,
+  isInside,
+  safeFolderName,
 } from '../../src/main/graviscan-download-destination';
 import { diskSpaceOf } from '../../src/main/graviscan-download';
 
@@ -44,7 +46,20 @@ beforeEach(() => {
   fs.mkdirSync(systemDir, { recursive: true });
 });
 
-afterEach(() => removeOwnTempDir(root));
+const asRoot = process.getuid?.() === 0;
+const noChmod = process.platform === 'win32' || asRoot;
+
+/** Make `dir` read-only for the test, as a locked or read-only drive is. */
+function lock(dir: string) {
+  fs.chmodSync(dir, 0o555);
+  locked.push(dir);
+}
+const locked: string[] = [];
+afterEach(() => {
+  // Give write back first, so the temp folder can be removed.
+  for (const dir of locked.splice(0)) fs.chmodSync(dir, 0o755);
+  removeOwnTempDir(root);
+});
 
 /** Everything on the drive is disk 1; everything else is the system disk. */
 const deviceOf = async (p: string) =>
@@ -126,11 +141,51 @@ describe('destinationProblem', () => {
       );
     }
   );
+
+  it('refuses a folder whose name only starts like a mount folder', async () => {
+    // /mediafoo is not inside /media.
+    const lookalike = path.join(root, 'mediafoo', 'op', 'LAB_USB');
+    fs.mkdirSync(lookalike, { recursive: true });
+
+    expect(await destinationProblem(lookalike, check())).toBe(
+      NOT_EXTERNAL_MESSAGE
+    );
+  });
+
+  it('reads the real disk of each folder when none is given', async () => {
+    // The temp folders are all on one disk, so the "drive" shares the
+    // protected folder's disk.
+    const real = { mountRoots: [mountRoot], protectedDirs: [systemDir] };
+
+    expect(await destinationProblem(drive, real)).toBe(NOT_EXTERNAL_MESSAGE);
+    expect(
+      await destinationProblem(drive, { ...real, protectedDirs: [] })
+    ).toBeNull();
+  });
+
+  it.skipIf(noChmod)('refuses a drive that cannot be written', async () => {
+    lock(drive);
+
+    expect(await destinationProblem(drive, check())).toBe(
+      `Can't save to ${drive}: the drive is read-only or can't be written. Use another drive, or check this one on another computer.`
+    );
+  });
+
+  it('says so when the drive can no longer be read', async () => {
+    const deadMount = async (p: string) => {
+      if (p.startsWith(drive)) throw new Error('EIO: i/o error');
+      return 2;
+    };
+
+    expect(
+      await destinationProblem(drive, { ...check(), deviceOf: deadMount })
+    ).toBe(`The folder ${drive} can't be read. Is the drive still plugged in?`);
+  });
 });
 
-describe('hasExternalDrive', () => {
+describe('externalDriveState', () => {
   it('finds a drive mounted at /media/<user>/<drive>', async () => {
-    expect(await hasExternalDrive(check())).toBe(true);
+    expect(await externalDriveState(check())).toBe('writable');
   });
 
   it('finds a drive mounted at /media/<drive>', async () => {
@@ -140,28 +195,85 @@ describe('hasExternalDrive', () => {
     const onFlatDrive = async (p: string) => (p.startsWith(flatDrive) ? 1 : 2);
 
     expect(
-      await hasExternalDrive({
+      await externalDriveState({
         ...check(),
         mountRoots: [flat],
         deviceOf: onFlatDrive,
       })
-    ).toBe(true);
+    ).toBe('writable');
   });
 
   it('finds none when only the empty mount folders are there', async () => {
     // /media/op exists but no drive is plugged in: everything is disk 2.
     expect(
-      await hasExternalDrive({ ...check(), deviceOf: async () => 2 })
-    ).toBe(false);
+      await externalDriveState({ ...check(), deviceOf: async () => 2 })
+    ).toBe('none');
   });
 
   it('finds none when the mount folder does not exist', async () => {
     expect(
-      await hasExternalDrive({
+      await externalDriveState({
         ...check(),
         mountRoots: [path.join(root, 'no-media')],
       })
-    ).toBe(false);
+    ).toBe('none');
+  });
+
+  it.skipIf(noChmod)(
+    'says the drive is read-only when the only drive cannot be written',
+    async () => {
+      lock(drive);
+
+      expect(await externalDriveState(check())).toBe('read-only');
+    }
+  );
+
+  it.skipIf(noChmod)(
+    'finds a writable drive next to a read-only one',
+    async () => {
+      const second = path.join(mountRoot, 'op', 'SPARE');
+      fs.mkdirSync(second);
+      lock(drive);
+      const onDrives = async (p: string) =>
+        p.startsWith(drive) || p.startsWith(second) ? 1 : 2;
+
+      expect(await externalDriveState({ ...check(), deviceOf: onDrives })).toBe(
+        'writable'
+      );
+    }
+  );
+});
+
+describe('safeFolderName', () => {
+  it('keeps an ordinary experiment name', () => {
+    expect(safeFolderName('GA-Root 2026')).toBe('GA-Root 2026');
+  });
+
+  it('replaces characters USB drives refuse', () => {
+    expect(safeFolderName('Drought 12:00')).toBe('Drought 12_00');
+    expect(safeFolderName('a/b\\c*d?e"f<g>h|i')).toBe('a_b_c_d_e_f_g_h_i');
+    expect(safeFolderName('tab\there')).toBe('tab_here');
+  });
+
+  it('never leaves the chosen folder', () => {
+    for (const name of ['..', '.', '', '../x', '..\\x', 'x/../..', '...']) {
+      const folder = path.join('/media/op/LAB_USB', safeFolderName(name));
+      expect(isInside('/media/op/LAB_USB', folder)).toBe(true);
+    }
+  });
+
+  it('drops trailing dots and spaces, which Windows drops too', () => {
+    expect(safeFolderName('Exp 1. ')).toBe('Exp 1');
+  });
+});
+
+describe('isInside', () => {
+  it('is true only strictly inside the folder', () => {
+    expect(isInside('/media', '/media/op/LAB_USB')).toBe(true);
+    expect(isInside('/media', '/media')).toBe(false);
+    expect(isInside('/media', '/mediafoo/op')).toBe(false);
+    expect(isInside('/media', '/media/../home')).toBe(false);
+    expect(isInside('/media', '/media/..LAB')).toBe(true);
   });
 });
 

@@ -497,6 +497,7 @@ export type DownloadRefusalReason =
   | 'wave-required'
   | 'cancelled'
   | 'no-drive'
+  | 'read-only-drive'
   | 'not-external'
   | 'failed';
 

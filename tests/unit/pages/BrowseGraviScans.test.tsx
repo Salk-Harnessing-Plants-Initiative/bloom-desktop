@@ -202,7 +202,7 @@ describe('BrowseGraviScans', () => {
     );
     expect(
       await screen.findByText(
-        'Wave 1 of Exp 1: downloaded 4 of 4 images. Saved to /media/op/LAB_USB/Exp 1.'
+        'Wave 1 of Exp 1: downloaded 4 of 4 images. Saved to /media/op/LAB_USB/Exp 1. Eject the drive before unplugging it.'
       )
     ).toBeInTheDocument();
     // Messages are toasts, not pop-ups.

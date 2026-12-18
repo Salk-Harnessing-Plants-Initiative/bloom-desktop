@@ -35,8 +35,8 @@ import { downloadExperimentImages } from './graviscan-download';
 import {
   defaultDownloadFolder,
   destinationProblem,
+  externalDriveState,
   externalMountRoots,
-  hasExternalDrive,
 } from './graviscan-download-destination';
 import type {
   DetectedScanner,
@@ -1957,7 +1957,7 @@ export function registerGraviscanHandlers(
                 : await dialog.showOpenDialog(options);
               return choice.canceled ? null : (choice.filePaths[0] ?? null);
             },
-            hasExternalDrive: () => hasExternalDrive(destinationCheck),
+            externalDrive: () => externalDriveState(destinationCheck),
             checkFolder: (dir) => destinationProblem(dir, destinationCheck),
             onProgress: (progress) => {
               if (mainWindow && !mainWindow.isDestroyed()) {

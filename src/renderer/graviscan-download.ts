@@ -9,6 +9,9 @@ export interface DownloadMessage {
   message: string;
 }
 
+// Pulling a drive out without ejecting can lose what was just written.
+const EJECT = ' Eject the drive before unplugging it.';
+
 /** What to tell the operator about a download's result; null for nothing. */
 export function downloadMessage(
   params: DownloadImagesParams,
@@ -19,9 +22,13 @@ export function downloadMessage(
   const errors = result.errors ?? [];
   if (result.reason === 'cancelled') return null; // closed the folder dialog
   if (result.reason === 'failed') {
+    const sofar =
+      result.copied > 0
+        ? ` ${result.copied} of ${result.total} images were copied before it stopped.${where}`
+        : ' No images were copied.';
     return {
       type: 'error',
-      message: `${wave}: download stopped: ${errors[0]}. ${result.copied} of ${result.total} images were copied before it stopped.${where}`,
+      message: `${wave}: download stopped: ${errors[0]}.${sofar}`,
     };
   }
   if (result.reason) {
@@ -31,13 +38,13 @@ export function downloadMessage(
   if (result.copied > 0 && errors.length > 0) {
     return {
       type: 'error',
-      message: `${wave}: downloaded ${result.copied} of ${result.total} images; ${errors.length} could not be copied.${where}`,
+      message: `${wave}: downloaded ${result.copied} of ${result.total} images; ${errors.length} could not be copied.${where}${EJECT}`,
     };
   }
   if (result.copied > 0) {
     return {
       type: 'success',
-      message: `${wave}: downloaded ${result.copied} of ${result.total} images.${where}`,
+      message: `${wave}: downloaded ${result.copied} of ${result.total} images.${where}${EJECT}`,
     };
   }
   if (result.total === 0 && errors.length === 0) {

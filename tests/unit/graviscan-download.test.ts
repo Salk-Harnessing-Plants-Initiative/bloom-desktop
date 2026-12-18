@@ -72,7 +72,7 @@ afterEach(async () => {
 function deps(overrides: Partial<DownloadDeps> = {}): DownloadDeps {
   return {
     db,
-    hasExternalDrive: async () => true,
+    externalDrive: async () => 'writable',
     chooseFolder: async () => downloadsDir,
     checkFolder: async () => null,
     resolvePath: (p) => (p.includes('unresolvable') ? null : p),
@@ -614,7 +614,7 @@ describe('downloadExperimentImages', () => {
 
     const result = await downloadExperimentImages(
       deps({
-        hasExternalDrive: async () => false,
+        externalDrive: async () => 'none',
         chooseFolder: async () => {
           dialogs++;
           return downloadsDir;
