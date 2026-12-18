@@ -295,42 +295,65 @@ test.describe('Renderer GraviScan IPC - GraviScans', () => {
     expect(updated?.scan_ended_at).toBeDefined();
   });
 
-  test('should browse experiments with graviscans', async () => {
-    // Seed a scan so the experiment shows up
+  // Covers: 'db:graviscans:browse-waves'
+  test('should browse waves, newest first', async () => {
+    // A wave is listed from its scan session, so seed a session and a scan in it
+    const session = await prisma.graviScanSession.create({
+      data: {
+        experiment_id: experimentId,
+        phenotyper_id: phenotyperId,
+        scan_mode: 'single',
+        total_cycles: 1,
+      },
+    });
     await prisma.graviScan.create({
       data: {
         experiment_id: experimentId,
         phenotyper_id: phenotyperId,
         scanner_id: scannerId,
+        session_id: session.id,
         path: '/scan/browse',
         grid_mode: '2grid',
         plate_index: '00',
         resolution: 1200,
         wave_number: 1,
+        images: { create: { path: '/scan/browse/img_S1_00.tif' } },
       },
     });
 
     const result = await window.evaluate(() => {
       return (
         window as unknown as WindowWithElectron
-      ).electron.database.graviscans.browseByExperiment({
-        offset: 0,
-        limit: 10,
-      });
+      ).electron.database.graviscans.browseWaves({ page: 0 });
     });
 
     expect(result.success).toBe(true);
-    expect(result.data.length).toBeGreaterThanOrEqual(1);
-    expect(result.data[0].name).toBe('GraviScan Test Experiment');
+    expect(result.data.total).toBeGreaterThanOrEqual(1);
+    expect(result.data.waves[0]).toMatchObject({
+      experimentId,
+      experimentName: 'GraviScan Test Experiment',
+      waveNumber: 1,
+    });
+    // A wave row carries no scans or images
+    expect(result.data.waves[0].scans).toBeUndefined();
   });
 
   // Covers: 'db:graviscans:experiment-detail'
-  test('should get experiment detail with scans', async () => {
+  test('should get an experiment header without its scans', async () => {
+    const session = await prisma.graviScanSession.create({
+      data: {
+        experiment_id: experimentId,
+        phenotyper_id: phenotyperId,
+        scan_mode: 'continuous',
+        total_cycles: 3,
+      },
+    });
     await prisma.graviScan.create({
       data: {
         experiment_id: experimentId,
         phenotyper_id: phenotyperId,
         scanner_id: scannerId,
+        session_id: session.id,
         path: '/scan/detail',
         grid_mode: '4grid',
         plate_index: '01',
@@ -350,7 +373,49 @@ test.describe('Renderer GraviScan IPC - GraviScans', () => {
 
     expect(result.success).toBe(true);
     expect(result.data.id).toBe(experimentId);
-    expect(result.data.scans.length).toBeGreaterThanOrEqual(1);
+    expect(result.data.waves).toEqual([{ waveNumber: 2, cycles: [3] }]);
+    expect(result.data.scanners.map((s: { id: string }) => s.id)).toEqual([
+      scannerId,
+    ]);
+    expect(result.data.scans).toBeUndefined();
+  });
+
+  // Covers: 'db:graviscans:experiment-images'
+  test("should list one page of an experiment's images", async () => {
+    for (let i = 0; i < 12; i++) {
+      await prisma.graviScan.create({
+        data: {
+          experiment_id: experimentId,
+          phenotyper_id: phenotyperId,
+          scanner_id: scannerId,
+          path: `/scan/page/${i}`,
+          grid_mode: '4grid',
+          plate_index: String(i % 4).padStart(2, '0'),
+          cycle_number: Math.floor(i / 4) + 1,
+          resolution: 1200,
+          wave_number: 0,
+          images: { create: { path: `/scan/page/img_S1_${i}.tif` } },
+        },
+      });
+    }
+
+    const result = await window.evaluate(
+      ([expId]) => {
+        return (
+          window as unknown as WindowWithElectron
+        ).electron.database.graviscans.listExperimentImages({
+          experimentId: expId,
+          page: 1,
+        });
+      },
+      [experimentId]
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.data.total).toBe(12);
+    expect(result.data.page).toBe(1);
+    expect(result.data.images).toHaveLength(2);
+    expect(result.data.images[0].cycleNumber).toBe(3);
   });
 });
 

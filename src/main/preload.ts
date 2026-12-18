@@ -331,20 +331,23 @@ const databaseAPI: DatabaseAPI = {
       scan_started_at: string;
       scan_ended_at: string;
     }) => ipcRenderer.invoke('db:graviscans:update-grid-timestamps', data),
-    browseByExperiment: (params?: {
-      offset?: number;
-      limit?: number;
+    browseWaves: (params?: {
+      page?: number;
       filters?: {
-        dateFrom?: string;
-        dateTo?: string;
         experimentName?: string;
         accession?: string;
-        uploadStatus?: string;
+        dateFrom?: string;
+        dateTo?: string;
       };
-    }) =>
-      ipcRenderer.invoke('db:graviscans:browse-by-experiment', params || {}),
+    }) => ipcRenderer.invoke('db:graviscans:browse-waves', params || {}),
     getExperimentDetail: (experimentId: string) =>
       ipcRenderer.invoke('db:graviscans:experiment-detail', { experimentId }),
+    listExperimentImages: (query: {
+      experimentId: string;
+      scannerId?: string | null;
+      waveNumber?: number | null;
+      page?: number;
+    }) => ipcRenderer.invoke('db:graviscans:experiment-images', query),
   },
   graviimages: {
     create: (data: { graviscan_id: string; path: string; status?: string }) =>
