@@ -13,6 +13,7 @@ import {
   defaultDownloadFolder,
   destinationProblem,
   externalMountRoots,
+  hasExternalDrive,
 } from '../../src/main/graviscan-download-destination';
 import { diskSpaceOf } from '../../src/main/graviscan-download';
 
@@ -125,6 +126,43 @@ describe('destinationProblem', () => {
       );
     }
   );
+});
+
+describe('hasExternalDrive', () => {
+  it('finds a drive mounted at /media/<user>/<drive>', async () => {
+    expect(await hasExternalDrive(check())).toBe(true);
+  });
+
+  it('finds a drive mounted at /media/<drive>', async () => {
+    const flat = path.join(root, 'flat-media');
+    const flatDrive = path.join(flat, 'STICK');
+    fs.mkdirSync(flatDrive, { recursive: true });
+    const onFlatDrive = async (p: string) => (p.startsWith(flatDrive) ? 1 : 2);
+
+    expect(
+      await hasExternalDrive({
+        ...check(),
+        mountRoots: [flat],
+        deviceOf: onFlatDrive,
+      })
+    ).toBe(true);
+  });
+
+  it('finds none when only the empty mount folders are there', async () => {
+    // /media/op exists but no drive is plugged in: everything is disk 2.
+    expect(
+      await hasExternalDrive({ ...check(), deviceOf: async () => 2 })
+    ).toBe(false);
+  });
+
+  it('finds none when the mount folder does not exist', async () => {
+    expect(
+      await hasExternalDrive({
+        ...check(),
+        mountRoots: [path.join(root, 'no-media')],
+      })
+    ).toBe(false);
+  });
 });
 
 describe('drive folders by platform', () => {

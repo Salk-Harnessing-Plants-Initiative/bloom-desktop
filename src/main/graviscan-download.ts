@@ -5,6 +5,7 @@
  *
  * - The operator chooses the folder, and it must be on an external drive (see
  *   graviscan-download-destination.ts), never on the station's own disks.
+ *   With no such drive plugged in, no folder dialog opens.
  * - Scans are read DOWNLOAD_BATCH_SIZE at a time. One wave's rows are kept in
  *   memory (the rig's largest wave is ~1,720 scans).
  * - Before anything is written, the files' sizes are added up and compared
@@ -26,7 +27,10 @@ import type {
   DownloadProgress,
   DownloadRefusalReason,
 } from '../types/graviscan';
-import { nearestExisting } from './graviscan-download-destination';
+import {
+  NO_DRIVE_MESSAGE,
+  nearestExisting,
+} from './graviscan-download-destination';
 
 export const DOWNLOAD_BATCH_SIZE = 500;
 export const DOWNLOAD_COPY_CONCURRENCY = 4;
@@ -60,6 +64,8 @@ export interface DownloadDeps {
   isScanActive: () => boolean;
   /** The download running now, if any. Shared by every call. */
   inFlight: Set<string>;
+  /** Whether a drive that could take the download is plugged in. */
+  hasExternalDrive: () => Promise<boolean>;
   /** Asks the operator for a folder; null when they cancel. */
   chooseFolder: () => Promise<string | null>;
   /** Why a folder can't take the download, or null when it can. */
@@ -168,6 +174,10 @@ export async function downloadExperimentImages(
   const key = `${params.experimentId}:${params.waveNumber}`;
   deps.inFlight.add(key);
   try {
+    // Say so before opening a folder dialog that has nothing to choose.
+    if (!(await deps.hasExternalDrive())) {
+      return refused('no-drive', NO_DRIVE_MESSAGE);
+    }
     const folder = await deps.chooseFolder();
     if (!folder) return refused('cancelled', '');
     const problem = await deps.checkFolder(folder);

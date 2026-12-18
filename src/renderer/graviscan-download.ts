@@ -1,34 +1,71 @@
-import type { DownloadImagesParams } from '../types/graviscan';
+import type {
+  DownloadImagesParams,
+  DownloadImagesResult,
+} from '../types/graviscan';
+import type { ToastType } from './contexts/ToastContext';
 
-/** Download one wave of an experiment's images and tell the operator how it went. */
+export interface DownloadMessage {
+  type: ToastType;
+  message: string;
+}
+
+/** What to tell the operator about a download's result; null for nothing. */
+export function downloadMessage(
+  params: DownloadImagesParams,
+  result: DownloadImagesResult
+): DownloadMessage | null {
+  const wave = `Wave ${params.waveNumber} of ${params.experimentName}`;
+  const where = result.savedTo ? ` Saved to ${result.savedTo}.` : '';
+  const errors = result.errors ?? [];
+  if (result.reason === 'cancelled') return null; // closed the folder dialog
+  if (result.reason === 'failed') {
+    return {
+      type: 'error',
+      message: `${wave}: download stopped: ${errors[0]}. ${result.copied} of ${result.total} images were copied before it stopped.${where}`,
+    };
+  }
+  if (result.reason) {
+    // Refused before anything was written; the message says why.
+    return { type: 'warning', message: errors[0] };
+  }
+  if (result.copied > 0 && errors.length > 0) {
+    return {
+      type: 'error',
+      message: `${wave}: downloaded ${result.copied} of ${result.total} images; ${errors.length} could not be copied.${where}`,
+    };
+  }
+  if (result.copied > 0) {
+    return {
+      type: 'success',
+      message: `${wave}: downloaded ${result.copied} of ${result.total} images.${where}`,
+    };
+  }
+  if (result.total === 0 && errors.length === 0) {
+    return { type: 'info', message: `${wave}: no image files to download.` };
+  }
+  // Nothing copied. One line however many files failed.
+  const first = errors[0] ?? 'Unknown error';
+  const more =
+    errors.length > 1
+      ? ` (and ${errors.length - 1} more files could not be copied)`
+      : '';
+  return {
+    type: 'error',
+    message: `${wave}: download failed: ${first}${more}.`,
+  };
+}
+
+/** Download one wave of an experiment's images; returns what to tell the operator. */
 export async function downloadGraviscanImages(
   params: DownloadImagesParams
-): Promise<void> {
-  const waveLabel = ` (Wave ${params.waveNumber})`;
+): Promise<DownloadMessage | null> {
   try {
     const result = await window.electron.graviscan.downloadImages(params);
-    const where = result.savedTo ? `\nSaved to: ${result.savedTo}` : '';
-    if (result.reason === 'cancelled') {
-      // The operator closed the folder dialog.
-    } else if (result.reason === 'failed') {
-      alert(
-        `Download stopped${waveLabel}: ${result.errors[0]}\n${result.copied} of ${result.total} images were copied before it stopped.${where}`
-      );
-    } else if (result.reason) {
-      // Refused before anything was written; the message says why.
-      alert(result.errors[0]);
-    } else if (result.copied > 0) {
-      alert(
-        `Downloaded ${result.copied} of ${result.total} images${waveLabel}.${where}${result.errors?.length ? `\n${result.errors.length} files could not be copied.` : ''}`
-      );
-    } else if (result.total === 0 && result.errors.length === 0) {
-      alert(`No image files found to download${waveLabel}.`);
-    } else {
-      alert(`Download failed: ${result.errors?.join(', ') || 'Unknown error'}`);
-    }
+    return downloadMessage(params, result);
   } catch (error) {
-    alert(
-      `Download failed: ${error instanceof Error ? error.message : 'Unknown error'}`
-    );
+    return {
+      type: 'error',
+      message: `Wave ${params.waveNumber} of ${params.experimentName}: download failed: ${error instanceof Error ? error.message : 'Unknown error'}.`,
+    };
   }
 }

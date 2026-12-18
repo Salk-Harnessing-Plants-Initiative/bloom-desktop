@@ -21,6 +21,7 @@ import {
   type DownloadDeps,
   WAVE_REQUIRED_MESSAGE,
 } from '../../src/main/graviscan-download';
+import { NO_DRIVE_MESSAGE } from '../../src/main/graviscan-download-destination';
 import type {
   DownloadImagesParams,
   DownloadProgress,
@@ -71,6 +72,7 @@ afterEach(async () => {
 function deps(overrides: Partial<DownloadDeps> = {}): DownloadDeps {
   return {
     db,
+    hasExternalDrive: async () => true,
     chooseFolder: async () => downloadsDir,
     checkFolder: async () => null,
     resolvePath: (p) => (p.includes('unresolvable') ? null : p),
@@ -604,6 +606,30 @@ describe('downloadExperimentImages', () => {
 
     expect(result.copied).toBe(12);
     expect(most).toBe(DOWNLOAD_COPY_CONCURRENCY);
+  });
+
+  it('says to plug in a drive, without opening the folder dialog, when none is plugged in', async () => {
+    const exp = await bigExperiment('Exp', 2);
+    let dialogs = 0;
+
+    const result = await downloadExperimentImages(
+      deps({
+        hasExternalDrive: async () => false,
+        chooseFolder: async () => {
+          dialogs++;
+          return downloadsDir;
+        },
+      }),
+      { experimentId: exp.id, experimentName: 'Exp', waveNumber: 0 }
+    );
+
+    expect(result).toMatchObject({
+      success: false,
+      reason: 'no-drive',
+      errors: [NO_DRIVE_MESSAGE],
+    });
+    expect(dialogs).toBe(0);
+    expect(fs.readdirSync(downloadsDir)).toEqual([]);
   });
 
   it('writes nothing when the operator cancels the folder dialog', async () => {

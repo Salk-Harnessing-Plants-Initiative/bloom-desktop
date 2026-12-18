@@ -18,6 +18,7 @@ import {
 import '@testing-library/jest-dom';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { BrowseGraviScans } from '../../../src/renderer/BrowseGraviScans';
+import { ToastProvider } from '../../../src/renderer/contexts/ToastContext';
 import type { DownloadProgress, WaveRow } from '../../../src/types/graviscan';
 
 const browseWaves = vi.fn();
@@ -67,12 +68,14 @@ function Location() {
 
 function renderPage() {
   return render(
-    <MemoryRouter initialEntries={['/browse-scans']}>
-      <Routes>
-        <Route path="/browse-scans" element={<BrowseGraviScans />} />
-        <Route path="/browse-scans/:experimentId" element={<Location />} />
-      </Routes>
-    </MemoryRouter>
+    <ToastProvider>
+      <MemoryRouter initialEntries={['/browse-scans']}>
+        <Routes>
+          <Route path="/browse-scans" element={<BrowseGraviScans />} />
+          <Route path="/browse-scans/:experimentId" element={<Location />} />
+        </Routes>
+      </MemoryRouter>
+    </ToastProvider>
   );
 }
 
@@ -85,7 +88,13 @@ beforeEach(() => {
   browseWaves.mockReset();
   browseWaves.mockImplementation(wavesOf(3));
   downloadImages.mockReset();
-  downloadImages.mockResolvedValue({ copied: 4, total: 4, savedTo: '/tmp/x' });
+  downloadImages.mockResolvedValue({
+    success: true,
+    copied: 4,
+    total: 4,
+    errors: [],
+    savedTo: '/media/op/LAB_USB/Exp 1',
+  });
   vi.spyOn(window, 'alert').mockImplementation(() => {});
   getScanStatus.mockReset();
   getScanStatus.mockResolvedValue({ isActive: false });
@@ -191,6 +200,13 @@ describe('BrowseGraviScans', () => {
         waveNumber: 1,
       })
     );
+    expect(
+      await screen.findByText(
+        'Wave 1 of Exp 1: downloaded 4 of 4 images. Saved to /media/op/LAB_USB/Exp 1.'
+      )
+    ).toBeInTheDocument();
+    // Messages are toasts, not pop-ups.
+    expect(window.alert).not.toHaveBeenCalled();
   });
 
   it('says why a download was refused', async () => {
@@ -210,7 +226,7 @@ describe('BrowseGraviScans', () => {
 
     fireEvent.click(screen.getAllByText('Download')[1]);
 
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith(message));
+    expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
   it('says so when the download fails outright', async () => {
@@ -220,9 +236,9 @@ describe('BrowseGraviScans', () => {
 
     fireEvent.click(screen.getAllByText('Download')[1]);
 
-    await waitFor(() =>
-      expect(window.alert).toHaveBeenCalledWith('Download failed: disk full')
-    );
+    expect(
+      await screen.findByText('Wave 1 of Exp 1: download failed: disk full.')
+    ).toBeInTheDocument();
     expect(
       screen.getAllByRole('button', { name: 'Download' })[1]
     ).toBeEnabled();
@@ -247,7 +263,7 @@ describe('BrowseGraviScans', () => {
         screen.getAllByRole('button', { name: 'Download' })[1]
       ).toBeEnabled()
     );
-    expect(window.alert).not.toHaveBeenCalled();
+    expect(screen.queryByText(/^Wave 1 of Exp 1:/)).toBeNull();
   });
 
   it('says what stopped a download part-way, and how much was copied', async () => {
@@ -264,11 +280,11 @@ describe('BrowseGraviScans', () => {
 
     fireEvent.click(screen.getAllByText('Download')[1]);
 
-    await waitFor(() =>
-      expect(window.alert).toHaveBeenCalledWith(
-        'Download stopped (Wave 1): ENOSPC: no space left on device\n600 of 1720 images were copied before it stopped.\nSaved to: /media/op/LAB_USB/Exp 1'
+    expect(
+      await screen.findByText(
+        'Wave 1 of Exp 1: download stopped: ENOSPC: no space left on device. 600 of 1720 images were copied before it stopped. Saved to /media/op/LAB_USB/Exp 1.'
       )
-    );
+    ).toBeInTheDocument();
   });
 
   it('shows the error, not "No image files found", when the download errors', async () => {
@@ -283,11 +299,11 @@ describe('BrowseGraviScans', () => {
 
     fireEvent.click(screen.getAllByText('Download')[1]);
 
-    await waitFor(() =>
-      expect(window.alert).toHaveBeenCalledWith(
-        'Download failed: database is locked'
+    expect(
+      await screen.findByText(
+        'Wave 1 of Exp 1: download failed: database is locked.'
       )
-    );
+    ).toBeInTheDocument();
   });
 
   it("disables every row's Download while one download runs", async () => {

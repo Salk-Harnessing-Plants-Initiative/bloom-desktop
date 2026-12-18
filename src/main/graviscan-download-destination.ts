@@ -9,6 +9,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+export const NO_DRIVE_MESSAGE =
+  'Plug in a USB drive to download. Downloads are saved only to an external drive.';
 export const NOT_EXTERNAL_MESSAGE =
   "Choose a folder on a USB drive. Downloads are saved only to an external drive, not to this computer's own disks.";
 
@@ -92,4 +94,33 @@ export async function destinationProblem(
     return `Can't save to ${real}. Check that the drive isn't read-only.`;
   }
   return null;
+}
+
+async function subfolders(dir: string): Promise<string[]> {
+  try {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => path.join(dir, entry.name));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether a drive that could take a download is plugged in: some folder one
+ * or two levels under a mount folder (/media/<user>/<drive> on Ubuntu,
+ * /media/<drive> elsewhere) passes destinationProblem.
+ */
+export async function hasExternalDrive(
+  check: DestinationCheck
+): Promise<boolean> {
+  for (const root of check.mountRoots) {
+    const level1 = await subfolders(root);
+    const level2 = (await Promise.all(level1.map(subfolders))).flat();
+    for (const candidate of [...level1, ...level2]) {
+      if ((await destinationProblem(candidate, check)) === null) return true;
+    }
+  }
+  return false;
 }

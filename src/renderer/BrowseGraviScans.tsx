@@ -8,6 +8,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Pagination } from './components/Pagination';
 import { downloadGraviscanImages } from './graviscan-download';
+import { useToast } from './contexts/ToastContext';
 import { DownloadProgressBar } from './components/DownloadProgressBar';
 import { downloadKey, useDownloadProgress } from './hooks/useDownloadProgress';
 import { BROWSE_WAVES_PAGE_SIZE } from '../types/graviscan';
@@ -64,6 +65,7 @@ export function BrowseGraviScans() {
     () => new Set()
   );
   const downloads = useDownloadProgress();
+  const { showToast } = useToast();
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Only the newest request may update the list, so a slow reply for an
@@ -192,23 +194,27 @@ export function BrowseGraviScans() {
   // including while the operator is choosing a folder.
   const downloadRunning = startedDownloads.size > 0 || downloads.size > 0;
 
-  const handleDownload = useCallback(async (wave: WaveRow) => {
-    const key = downloadKey(wave.experimentId, wave.waveNumber);
-    setStartedDownloads((current) => new Set(current).add(key));
-    try {
-      await downloadGraviscanImages({
-        experimentId: wave.experimentId,
-        experimentName: wave.experimentName,
-        waveNumber: wave.waveNumber,
-      });
-    } finally {
-      setStartedDownloads((current) => {
-        const next = new Set(current);
-        next.delete(key);
-        return next;
-      });
-    }
-  }, []);
+  const handleDownload = useCallback(
+    async (wave: WaveRow) => {
+      const key = downloadKey(wave.experimentId, wave.waveNumber);
+      setStartedDownloads((current) => new Set(current).add(key));
+      try {
+        const message = await downloadGraviscanImages({
+          experimentId: wave.experimentId,
+          experimentName: wave.experimentName,
+          waveNumber: wave.waveNumber,
+        });
+        if (message) showToast(message);
+      } finally {
+        setStartedDownloads((current) => {
+          const next = new Set(current);
+          next.delete(key);
+          return next;
+        });
+      }
+    },
+    [showToast]
+  );
 
   const handleUploadAll = useCallback(async () => {
     setUploading(true);

@@ -36,6 +36,7 @@ import {
   defaultDownloadFolder,
   destinationProblem,
   externalMountRoots,
+  hasExternalDrive,
 } from './graviscan-download-destination';
 import type {
   DetectedScanner,
@@ -1924,6 +1925,20 @@ export function registerGraviscanHandlers(
         const parent =
           mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
         const homeDir = app.getPath('home');
+        const destinationCheck = {
+          mountRoots: externalMountRoots(),
+          // The system disk (app database) and the image disk.
+          protectedDirs: [
+            '/',
+            path.join(homeDir, '.bloom'),
+            getGraviscanOutputDir({
+              envPath: path.join(homeDir, '.bloom', '.env'),
+              homeDir,
+              appPath: app.getAppPath(),
+              isDev: process.env.NODE_ENV === 'development',
+            }),
+          ],
+        };
         const result = await downloadExperimentImages(
           {
             db,
@@ -1942,21 +1957,8 @@ export function registerGraviscanHandlers(
                 : await dialog.showOpenDialog(options);
               return choice.canceled ? null : (choice.filePaths[0] ?? null);
             },
-            checkFolder: (dir) =>
-              destinationProblem(dir, {
-                mountRoots: externalMountRoots(),
-                // The system disk (app database) and the image disk.
-                protectedDirs: [
-                  '/',
-                  path.join(homeDir, '.bloom'),
-                  getGraviscanOutputDir({
-                    envPath: path.join(homeDir, '.bloom', '.env'),
-                    homeDir,
-                    appPath: app.getAppPath(),
-                    isDev: process.env.NODE_ENV === 'development',
-                  }),
-                ],
-              }),
+            hasExternalDrive: () => hasExternalDrive(destinationCheck),
+            checkFolder: (dir) => destinationProblem(dir, destinationCheck),
             onProgress: (progress) => {
               if (mainWindow && !mainWindow.isDestroyed()) {
                 mainWindow.webContents.send(
