@@ -48,8 +48,12 @@ import {
   GraviScanSession,
   GraviImage,
   GraviScanPlatformInfo,
-  ExperimentWithScans,
   ResetUsbResult,
+  BrowseWavesFilters,
+  BrowseWavesResult,
+  ExperimentDetailHeader,
+  ExperimentImagesQuery,
+  ExperimentImagesResult,
 } from './graviscan';
 import { UploadResult } from '../main/image-uploader';
 
@@ -444,20 +448,19 @@ export interface DatabaseAPI {
       scan_started_at: string;
       scan_ended_at: string;
     }) => Promise<DatabaseResponse<{ count: number }>>;
-    browseByExperiment: (params?: {
-      offset?: number;
-      limit?: number;
-      filters?: {
-        dateFrom?: string;
-        dateTo?: string;
-        experimentName?: string;
-        accession?: string;
-        uploadStatus?: string;
-      };
-    }) => Promise<DatabaseResponse<ExperimentWithScans[]>>;
+    /** One page of waves for Browse Scans, newest first. */
+    browseWaves: (params?: {
+      page?: number;
+      filters?: BrowseWavesFilters;
+    }) => Promise<DatabaseResponse<BrowseWavesResult>>;
+    /** An experiment's page header, without its scan or image rows. */
     getExperimentDetail: (
       experimentId: string
-    ) => Promise<DatabaseResponse<ExperimentWithScans>>;
+    ) => Promise<DatabaseResponse<ExperimentDetailHeader>>;
+    /** One page of an experiment's images. */
+    listExperimentImages: (
+      query: ExperimentImagesQuery
+    ) => Promise<DatabaseResponse<ExperimentImagesResult>>;
   };
   graviimages: {
     create: (data: {

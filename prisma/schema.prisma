@@ -144,6 +144,7 @@ model GraviScan {
   @@index([session_id])
   @@index([capture_date])
   @@index([experiment_id, wave_number, plate_barcode])
+  @@index([experiment_id, cycle_number, scanner_id, plate_index])
 }
 
 model GraviScanSession {

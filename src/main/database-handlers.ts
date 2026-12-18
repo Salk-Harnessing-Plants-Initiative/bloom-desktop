@@ -10,10 +10,18 @@ import { getDatabase } from './database';
 import type { Prisma } from '@prisma/client';
 import { ImageUploader, UploadResult } from './image-uploader';
 import type { ScanCreateData } from '../types/database';
+import {
+  browseWaves,
+  getExperimentDetail,
+  listExperimentImages,
+} from './graviscan-browse';
 import type {
-  ExperimentWithGraviScans,
-  GraviScanWithAllRelations,
-} from '../types/graviscan-store';
+  BrowseWavesFilters,
+  BrowseWavesResult,
+  ExperimentDetailHeader,
+  ExperimentImagesQuery,
+  ExperimentImagesResult,
+} from '../types/graviscan';
 import { naturalCompare } from '../utils/natural-sort';
 
 /**
@@ -1380,130 +1388,23 @@ export function registerDatabaseHandlers() {
     }
   );
 
-  // Browse experiments with their GraviScans (experiment-based pagination)
+  // Browse Scans list: one page of waves, newest first (see graviscan-browse.ts)
   ipcMain.handle(
-    'db:graviscans:browse-by-experiment',
+    'db:graviscans:browse-waves',
     async (
       _event,
-      params: {
-        offset?: number;
-        limit?: number;
-        filters?: {
-          dateFrom?: string;
-          dateTo?: string;
-          experimentName?: string;
-          accession?: string;
-          uploadStatus?: string;
-        };
-      }
-    ): Promise<DatabaseResponse> => {
+      params: { page?: number; filters?: BrowseWavesFilters } = {}
+    ): Promise<DatabaseResponse<BrowseWavesResult>> => {
       try {
-        const offset = params.offset ?? 0;
-        const limit = params.limit ?? 20;
-        const filters = params.filters ?? {};
-
-        // Build experiment-level where clause
-        const expWhere: Prisma.ExperimentWhereInput = {
-          graviscanScans: { some: { deleted: false } },
-        };
-
-        if (filters.experimentName) {
-          expWhere.name = { contains: filters.experimentName };
-        }
-
-        if (filters.accession) {
-          expWhere.accession = { name: { contains: filters.accession } };
-        }
-
-        // Date filter: experiments that have scans within the date range
-        if (filters.dateFrom || filters.dateTo) {
-          const dateFilter: Record<string, Date> = {};
-          if (filters.dateFrom) dateFilter.gte = new Date(filters.dateFrom);
-          if (filters.dateTo) {
-            // Include the entire "to" day
-            const toDate = new Date(filters.dateTo);
-            toDate.setHours(23, 59, 59, 999);
-            dateFilter.lte = toDate;
-          }
-          expWhere.graviscanScans.some.capture_date = dateFilter;
-        }
-
-        // Count for pagination
-        const total = await db.experiment.count({ where: expWhere });
-
-        // Fetch paginated experiments with their scans
-        const experiments = await db.experiment.findMany({
-          where: expWhere,
-          include: {
-            scientist: true,
-            accession: true,
-            graviscanScans: {
-              where: { deleted: false },
-              include: {
-                phenotyper: true,
-                scanner: true,
-                images: true,
-                session: true,
-              },
-              orderBy: { capture_date: 'desc' },
-            },
-            graviscanPlateAssignments: true,
-          },
-          orderBy: { name: 'asc' },
-          skip: offset,
-          take: limit,
-        });
-
-        // Transform to expected shape
-        const results = experiments.map((exp: ExperimentWithGraviScans) => ({
-          id: exp.id,
-          name: exp.name,
-          species: exp.species,
-          scientist: exp.scientist,
-          accession: exp.accession,
-          hasNeedsReview: exp.graviscanPlateAssignments?.some(
-            (pa: { verification_status: string }) =>
-              pa.verification_status === 'needs_review'
-          ),
-          scans: exp.graviscanScans.map((scan: GraviScanWithAllRelations) => ({
-            ...scan,
-            experiment: {
-              id: exp.id,
-              name: exp.name,
-              species: exp.species,
-              experiment_type: exp.experiment_type,
-              scientist: exp.scientist,
-            },
-          })),
-        }));
-
-        // Post-filter by upload status if specified
-        let filtered = results;
-        if (filters.uploadStatus) {
-          filtered = results.filter((exp) => {
-            // Aggregate all images across all scans in this experiment
-            const allImages = exp.scans.flatMap((s) => s.images || []);
-            if (allImages.length === 0)
-              return filters.uploadStatus === 'pending';
-            const statuses = allImages.map((img) => img.status);
-            if (filters.uploadStatus === 'uploaded')
-              return statuses.every((s: string) => s === 'uploaded');
-            if (filters.uploadStatus === 'failed')
-              return statuses.some((s: string) => s === 'failed');
-            if (filters.uploadStatus === 'pending')
-              return statuses.every((s: string) => s === 'pending');
-            return true;
-          });
-        }
-
+        const result = await browseWaves(db, params ?? {});
         logDatabaseOperation(
           'BROWSE',
-          'Experiment+GraviScan',
-          `offset=${offset} limit=${limit} total=${total} returned=${filtered.length}`
+          'GraviScan waves',
+          `page=${result.page} total=${result.total} returned=${result.waves.length}`
         );
-        return { success: true, data: filtered, total };
+        return { success: true, data: result };
       } catch (error) {
-        console.error('[DB] Failed to browse experiments with scans:', error);
+        console.error('[DB] Failed to browse GraviScan waves:', error);
         return {
           success: false,
           error: error instanceof Error ? error.message : 'Unknown error',
@@ -1513,7 +1414,7 @@ export function registerDatabaseHandlers() {
   );
 
   // ============================================
-  // Experiment Detail (single experiment with all scans/images)
+  // Experiment page: header without rows, and one page of images
   // ============================================
 
   ipcMain.handle(
@@ -1521,72 +1422,44 @@ export function registerDatabaseHandlers() {
     async (
       _event,
       params: { experimentId: string }
-    ): Promise<DatabaseResponse> => {
+    ): Promise<DatabaseResponse<ExperimentDetailHeader>> => {
       try {
-        const experiment = await db.experiment.findUnique({
-          where: { id: params.experimentId },
-          include: {
-            scientist: true,
-            accession: true,
-            graviscanScans: {
-              where: { deleted: false },
-              include: {
-                phenotyper: true,
-                scanner: true,
-                images: true,
-                session: true,
-              },
-              orderBy: [
-                { cycle_number: 'asc' },
-                { scanner_id: 'asc' },
-                { plate_index: 'asc' },
-              ],
-            },
-            graviscanPlateAssignments: true,
-          },
-        });
-
-        if (!experiment) {
+        const detail = await getExperimentDetail(db, params.experimentId);
+        if (!detail) {
           return { success: false, error: 'Experiment not found' };
         }
-
-        // Build verification status lookup: "scannerId:plateIndex" → status
-        const verificationStatusMap: Record<string, string> = {};
-        for (const pa of experiment.graviscanPlateAssignments) {
-          const key = `${pa.scanner_id}:${pa.plate_index}`;
-          verificationStatusMap[key] = pa.verification_status;
-        }
-
-        // Transform to expected shape
-        const result = {
-          id: experiment.id,
-          name: experiment.name,
-          species: experiment.species,
-          scientist: experiment.scientist,
-          accession: experiment.accession,
-          verificationStatusMap,
-          scans: experiment.graviscanScans.map(
-            (scan: GraviScanWithAllRelations) => ({
-              ...scan,
-              experiment: {
-                id: experiment.id,
-                name: experiment.name,
-                species: experiment.species,
-                experiment_type: experiment.experiment_type,
-                scientist: experiment.scientist,
-              },
-            })
-          ),
-        };
-
         logDatabaseOperation(
           'READ',
           'Experiment+GraviScan',
-          `experimentId=${params.experimentId} scans=${result.scans.length}`
+          `experimentId=${params.experimentId} waves=${detail.waves.length}`
+        );
+        return { success: true, data: detail };
+      } catch (error) {
+        console.error('[DB] Failed to get experiment detail:', error);
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : 'Unknown error',
+        };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'db:graviscans:experiment-images',
+    async (
+      _event,
+      query: ExperimentImagesQuery
+    ): Promise<DatabaseResponse<ExperimentImagesResult>> => {
+      try {
+        const result = await listExperimentImages(db, query);
+        logDatabaseOperation(
+          'READ',
+          'GraviImage page',
+          `experimentId=${query.experimentId} page=${result.page} total=${result.total}`
         );
         return { success: true, data: result };
       } catch (error) {
-        console.error('[DB] Failed to get experiment detail:', error);
+        console.error('[DB] Failed to list experiment images:', error);
         return {
           success: false,
           error: error instanceof Error ? error.message : 'Unknown error',

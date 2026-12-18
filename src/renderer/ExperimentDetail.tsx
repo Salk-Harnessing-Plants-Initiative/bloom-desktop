@@ -1,33 +1,24 @@
+/**
+ * GraviScan experiment page: a header read from the experiment and its scan
+ * sessions, and its images 10 per page, filtered by scanner and wave in the
+ * main process. A preview is loaded only when a row is expanded.
+ *
+ * `?wave=N` in the link selects that wave when the page opens.
+ */
+
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { Pagination } from './components/Pagination';
 import type {
-  ExperimentWithScans,
-  GraviScanWithRelations,
+  ExperimentDetailHeader,
+  ExperimentImageRow,
+  WaveCycles,
+} from '../types/graviscan';
+import {
+  EXPERIMENT_IMAGES_PAGE_SIZE,
+  formatPlateIndex,
 } from '../types/graviscan';
 import type { WaveMetadataLink } from '../types/database';
-import { formatPlateIndex } from '../types/graviscan';
-
-interface FlatImage {
-  path: string;
-  filename: string;
-  status: string;
-  scannerName: string;
-  scannerId: string;
-  plateIndex: string;
-  plateBarcode: string | null;
-  captureDate: Date;
-  waveNumber: number;
-  gridMode: string;
-  transplantDate: Date | null;
-  customNote: string | null;
-  verificationStatus: string;
-}
-
-interface ScannerInfo {
-  id: string;
-  name: string;
-  imageCount: number;
-}
 
 // Default column widths in pixels
 const COL_DEFAULTS = { icon: 40, filename: 350, plate: 140, wave: 80 };
@@ -42,11 +33,37 @@ const resizeHandleStyle: React.CSSProperties = {
   cursor: 'col-resize',
 };
 
+const chipClass = (active: boolean, activeColour: string) =>
+  `px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
+    active
+      ? `${activeColour} text-white`
+      : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+  }`;
+
+/** "Wave 2: 106 + 1 cycles" */
+export function formatWaveCycles(wave: WaveCycles): string {
+  const sum = wave.cycles.reduce((a, b) => a + b, 0);
+  return `Wave ${wave.waveNumber}: ${wave.cycles.join(' + ')} cycle${sum === 1 ? '' : 's'}`;
+}
+
+function parseWave(value: string | null): number | null {
+  if (value === null || value === '') return null;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+function formatDate(iso: string | null) {
+  if (!iso) return '—';
+  const dt = new Date(iso);
+  return `${dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}, ${dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
 export function ExperimentDetail() {
   const { experimentId } = useParams<{ experimentId: string }>();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
-  const [experiment, setExperiment] = useState<ExperimentWithScans | null>(
+  const [experiment, setExperiment] = useState<ExperimentDetailHeader | null>(
     null
   );
   const [loading, setLoading] = useState(true);
@@ -58,6 +75,41 @@ export function ExperimentDetail() {
   const [linkWaveNumber, setLinkWaveNumber] = useState<number>(1);
   const [linkAccessionId, setLinkAccessionId] = useState<string>('');
   const [linkError, setLinkError] = useState<string | null>(null);
+
+  // Filters
+  const [selectedScanner, setSelectedScanner] = useState<string | null>(null);
+  const [selectedWave, setSelectedWave] = useState<number | null>(() =>
+    parseWave(searchParams.get('wave'))
+  );
+
+  // One page of images
+  const [images, setImages] = useState<ExperimentImageRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [imagesLoading, setImagesLoading] = useState(true);
+  const [imagesError, setImagesError] = useState<string | null>(null);
+  // Only the newest request may update the table, so a slow reply for an
+  // earlier page or filter can't replace a newer one.
+  const imagesRequestRef = useRef(0);
+  const tableBodyRef = useRef<HTMLDivElement>(null);
+
+  // Expanded row — one image at a time, released on collapse
+  const [expandedPath, setExpandedPath] = useState<string | null>(null);
+  const [expandedImageData, setExpandedImageData] = useState<string | null>(
+    null
+  );
+  const [expandedImageLoading, setExpandedImageLoading] = useState(false);
+  const expandedPathRef = useRef<string | null>(null);
+
+  // Resizable column widths
+  const [colWidths, setColWidths] = useState({ ...COL_DEFAULTS });
+  const colWidthsRef = useRef(colWidths);
+  colWidthsRef.current = colWidths;
+  const resizeRef = useRef<{
+    col: ColKey;
+    startX: number;
+    startW: number;
+  } | null>(null);
 
   const loadWaveLinks = useCallback(async () => {
     if (!experimentId) return;
@@ -112,29 +164,50 @@ export function ExperimentDetail() {
     }
   };
 
-  // Filter state
-  const [selectedScanner, setSelectedScanner] = useState<string | null>(null);
-  const [selectedWave, setSelectedWave] = useState<number | null>(null);
+  const collapsePreview = useCallback(() => {
+    expandedPathRef.current = null;
+    setExpandedPath(null);
+    setExpandedImageData(null);
+    setExpandedImageLoading(false);
+  }, []);
 
-  // Expanded row — one image at a time, released on collapse
-  const [expandedPath, setExpandedPath] = useState<string | null>(null);
-  const [expandedImageData, setExpandedImageData] = useState<string | null>(
-    null
+  const loadImages = useCallback(
+    async (
+      newPage: number,
+      scannerId: string | null,
+      waveNumber: number | null
+    ) => {
+      if (!experimentId) return;
+      const requestId = ++imagesRequestRef.current;
+      setImagesLoading(true);
+      try {
+        const result =
+          await window.electron.database.graviscans.listExperimentImages({
+            experimentId,
+            scannerId,
+            waveNumber,
+            page: newPage,
+          });
+        if (requestId !== imagesRequestRef.current) return;
+        if (result.success && result.data) {
+          setImages(result.data.images);
+          setTotal(result.data.total);
+          setPage(result.data.page);
+          setImagesError(null);
+        } else {
+          setImagesError(result.error || 'Unknown error');
+        }
+      } catch (err) {
+        if (requestId !== imagesRequestRef.current) return;
+        setImagesError(err instanceof Error ? err.message : 'Unknown error');
+      } finally {
+        if (requestId === imagesRequestRef.current) setImagesLoading(false);
+      }
+    },
+    [experimentId]
   );
-  const [expandedImageLoading, setExpandedImageLoading] = useState(false);
-  const expandedPathRef = useRef<string | null>(null);
 
-  // Resizable column widths
-  const [colWidths, setColWidths] = useState({ ...COL_DEFAULTS });
-  const colWidthsRef = useRef(colWidths);
-  colWidthsRef.current = colWidths;
-  const resizeRef = useRef<{
-    col: ColKey;
-    startX: number;
-    startW: number;
-  } | null>(null);
-
-  // Fetch experiment detail
+  // Fetch the header
   useEffect(() => {
     if (!experimentId) return;
     setLoading(true);
@@ -153,99 +226,17 @@ export function ExperimentDetail() {
     loadAvailableMetadata();
   }, [experimentId, loadWaveLinks, loadAvailableMetadata]);
 
-  // Derive scanner list and wave numbers from experiment data
-  const scanners: ScannerInfo[] = experiment
-    ? (() => {
-        const map = new Map<string, ScannerInfo>();
-        for (const scan of experiment.scans) {
-          const id = scan.scanner?.id || 'unknown';
-          const existing = map.get(id);
-          if (existing) {
-            existing.imageCount += scan.images.length;
-          } else {
-            let slotLabel = '';
-            const firstImagePath = scan.images[0]?.path || scan.path || '';
-            const match = firstImagePath.match(/_S(\d+)_/);
-            if (match) {
-              slotLabel = `Scanner ${match[1]}`;
-            }
-            const name =
-              slotLabel ||
-              scan.scanner?.display_name ||
-              scan.scanner?.name ||
-              'Unknown';
-            map.set(id, { id, name, imageCount: scan.images.length });
-          }
-        }
-        return Array.from(map.values()).sort((a, b) =>
-          a.name.localeCompare(b.name)
-        );
-      })()
-    : [];
+  // The first page of images, whenever the experiment or a filter changes.
+  useEffect(() => {
+    collapsePreview();
+    loadImages(0, selectedScanner, selectedWave);
+  }, [loadImages, collapsePreview, selectedScanner, selectedWave]);
 
-  const waveNumbers: number[] = experiment
-    ? [...new Set(experiment.scans.map((s) => s.wave_number))].sort(
-        (a, b) => a - b
-      )
-    : [];
-
-  const hasMultipleWaves = waveNumbers.length > 1;
-
-  const scannerLabelMap = new Map(scanners.map((s) => [s.id, s.name]));
-
-  // Flatten all images with metadata
-  const allFlatImages: FlatImage[] = experiment
-    ? experiment.scans.flatMap((scan) => {
-        const scannerId = scan.scanner?.id || 'unknown';
-        const vKey = `${scannerId}:${scan.plate_index}`;
-        const vStatus = experiment.verificationStatusMap?.[vKey] || 'pending';
-        return scan.images.map((img) => ({
-          path: img.path,
-          filename: img.path.split(/[\\/]/).pop() || img.path,
-          status: img.status,
-          scannerName:
-            scannerLabelMap.get(scannerId) ||
-            scan.scanner?.display_name ||
-            scan.scanner?.name ||
-            'Unknown',
-          scannerId,
-          plateIndex: scan.plate_index,
-          plateBarcode: scan.plate_barcode,
-          captureDate: scan.capture_date,
-          waveNumber: scan.wave_number,
-          gridMode: scan.grid_mode,
-          transplantDate: scan.transplant_date,
-          customNote: scan.custom_note,
-          verificationStatus: vStatus,
-        }));
-      })
-    : [];
-
-  // Apply filters
-  const filteredImages = allFlatImages.filter((img) => {
-    if (selectedScanner && img.scannerId !== selectedScanner) return false;
-    if (selectedWave !== null && img.waveNumber !== selectedWave) return false;
-    return true;
-  });
-
-  // Wave chip counts (respecting scanner filter)
-  const waveCounts = new Map<number, number>();
-  if (hasMultipleWaves) {
-    for (const img of allFlatImages) {
-      if (selectedScanner && img.scannerId !== selectedScanner) continue;
-      waveCounts.set(img.waveNumber, (waveCounts.get(img.waveNumber) || 0) + 1);
-    }
-  }
-
-  // Scanner chip counts (respecting wave filter)
-  const scannerCounts = new Map<string, number>();
-  for (const img of allFlatImages) {
-    if (selectedWave !== null && img.waveNumber !== selectedWave) continue;
-    scannerCounts.set(
-      img.scannerId,
-      (scannerCounts.get(img.scannerId) || 0) + 1
-    );
-  }
+  const goToPage = (newPage: number) => {
+    collapsePreview();
+    if (tableBodyRef.current) tableBodyRef.current.scrollTop = 0;
+    loadImages(newPage, selectedScanner, selectedWave);
+  };
 
   // Toggle expand/collapse a file row
   const toggleExpand = useCallback(async (imagePath: string) => {
@@ -315,29 +306,6 @@ export function ExperimentDetail() {
     document.addEventListener('mouseup', onMouseUp);
   }, []);
 
-  // Metadata summary
-  const phenotypers = experiment
-    ? [
-        ...new Set(
-          experiment.scans
-            .map((s: GraviScanWithRelations) => s.phenotyper?.name)
-            .filter(Boolean)
-        ),
-      ]
-    : [];
-  const dates = experiment
-    ? experiment.scans.map((s) => new Date(s.capture_date).getTime())
-    : [];
-  const earliest = dates.length ? new Date(Math.min(...dates)) : null;
-  const latest = dates.length ? new Date(Math.max(...dates)) : null;
-  const resolutions = experiment
-    ? [...new Set(experiment.scans.map((s) => s.resolution))]
-    : [];
-  const gridModes = experiment
-    ? [...new Set(experiment.scans.map((s) => s.grid_mode))]
-    : [];
-  const totalImages = allFlatImages.length;
-
   if (loading) {
     return (
       <div className="p-6 max-w-7xl mx-auto text-center py-12 text-gray-500">
@@ -346,63 +314,51 @@ export function ExperimentDetail() {
     );
   }
 
+  const backButton = (
+    <button
+      onClick={() => navigate('/browse-scans')}
+      className="text-blue-600 hover:text-blue-800 text-sm mb-2 inline-flex items-center gap-1"
+    >
+      <svg
+        className="w-4 h-4"
+        fill="none"
+        viewBox="0 0 24 24"
+        stroke="currentColor"
+      >
+        <path
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth={2}
+          d="M15 19l-7-7 7-7"
+        />
+      </svg>
+      Browse Scans
+    </button>
+  );
+
   if (error || !experiment) {
     return (
       <div className="p-6 max-w-7xl mx-auto">
-        <button
-          onClick={() => navigate('/browse-scans')}
-          className="text-blue-600 hover:text-blue-800 text-sm mb-4 inline-flex items-center gap-1"
-        >
-          <svg
-            className="w-4 h-4"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M15 19l-7-7 7-7"
-            />
-          </svg>
-          Browse Scans
-        </button>
+        {backButton}
         <p className="text-red-500">{error || 'Experiment not found'}</p>
       </div>
     );
   }
 
-  const formatDate = (d: Date | null) => {
-    if (!d) return '—';
-    const dt = new Date(d);
-    return `${dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}, ${dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
-  };
+  const waveNumbers = experiment.waves.map((w) => w.waveNumber);
+  const hasMultipleWaves = waveNumbers.length > 1;
+  const scannerNames = new Map(experiment.scanners.map((s) => [s.id, s.name]));
+  const verificationOf = (img: ExperimentImageRow) =>
+    experiment.verificationStatusMap[`${img.scannerId}:${img.plateIndex}`] ||
+    'pending';
+  const filtered = selectedScanner !== null || selectedWave !== null;
 
   return (
     <div className="p-6 max-w-7xl mx-auto">
       {/* Header */}
       <div className="flex items-start justify-between mb-6">
         <div>
-          <button
-            onClick={() => navigate('/browse-scans')}
-            className="text-blue-600 hover:text-blue-800 text-sm mb-2 inline-flex items-center gap-1"
-          >
-            <svg
-              className="w-4 h-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M15 19l-7-7 7-7"
-              />
-            </svg>
-            Browse Scans
-          </button>
+          {backButton}
           <h1 className="text-2xl font-bold text-gray-900">
             {experiment.name}
           </h1>
@@ -411,48 +367,36 @@ export function ExperimentDetail() {
 
       {/* Metadata summary */}
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 mb-6">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-          {experiment.scientist && (
+        <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-sm">
+          {experiment.scientistName && (
             <div>
               <span className="font-medium text-gray-600">Scientist:</span>{' '}
-              <span className="text-gray-900">{experiment.scientist.name}</span>
+              <span className="text-gray-900">{experiment.scientistName}</span>
             </div>
           )}
-          {phenotypers.length > 0 && (
+          {experiment.phenotypers.length > 0 && (
             <div>
               <span className="font-medium text-gray-600">Phenotyper:</span>{' '}
-              <span className="text-gray-900">{phenotypers.join(', ')}</span>
-            </div>
-          )}
-          {earliest && latest && (
-            <div>
-              <span className="font-medium text-gray-600">Date:</span>{' '}
               <span className="text-gray-900">
-                {earliest.toLocaleDateString()}
-                {earliest.getTime() !== latest.getTime() &&
-                  ` - ${latest.toLocaleDateString()}`}
+                {experiment.phenotypers.join(', ')}
               </span>
             </div>
           )}
-          <div>
-            <span className="font-medium text-gray-600">Images:</span>{' '}
-            <span className="text-gray-900">{totalImages}</span>
-          </div>
-          <div>
-            <span className="font-medium text-gray-600">Resolution:</span>{' '}
-            <span className="text-gray-900">{resolutions.join(', ')} DPI</span>
-          </div>
-          <div>
-            <span className="font-medium text-gray-600">Grid:</span>{' '}
-            <span className="text-gray-900">{gridModes.join(', ')}</span>
-          </div>
-          <div>
-            <span className="font-medium text-gray-600">Mode:</span>{' '}
+          {experiment.accessionName && (
+            <div>
+              <span className="font-medium text-gray-600">Accession:</span>{' '}
+              <span className="text-gray-900">{experiment.accessionName}</span>
+            </div>
+          )}
+        </div>
+        {experiment.waves.length > 0 && (
+          <div className="mt-3 text-sm">
+            <span className="font-medium text-gray-600">Waves:</span>{' '}
             <span className="text-gray-900">
-              {hasMultipleWaves ? `${waveNumbers.length} waves` : 'Single wave'}
+              {experiment.waves.map(formatWaveCycles).join(' · ')}
             </span>
           </div>
-        </div>
+        )}
 
         {/* Wave-scoped linked metadata (GraviScan) */}
         <div className="mt-4">
@@ -528,21 +472,11 @@ export function ExperimentDetail() {
       <div className="flex flex-wrap gap-2 mb-3">
         <button
           onClick={() => setSelectedScanner(null)}
-          className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
-            selectedScanner === null
-              ? 'bg-blue-600 text-white'
-              : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-          }`}
+          className={chipClass(selectedScanner === null, 'bg-blue-600')}
         >
-          All (
-          {
-            allFlatImages.filter(
-              (img) => selectedWave === null || img.waveNumber === selectedWave
-            ).length
-          }
-          )
+          All scanners
         </button>
-        {scanners.map((scanner) => (
+        {experiment.scanners.map((scanner) => (
           <button
             key={scanner.id}
             onClick={() =>
@@ -550,27 +484,19 @@ export function ExperimentDetail() {
                 selectedScanner === scanner.id ? null : scanner.id
               )
             }
-            className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
-              selectedScanner === scanner.id
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-            }`}
+            className={chipClass(selectedScanner === scanner.id, 'bg-blue-600')}
           >
-            {scanner.name} ({scannerCounts.get(scanner.id) || 0})
+            {scanner.name}
           </button>
         ))}
       </div>
 
-      {/* Wave filter chips (only when multiple waves exist) */}
-      {hasMultipleWaves && (
+      {/* Wave filter chips (when there are several waves, or one is selected) */}
+      {(hasMultipleWaves || selectedWave !== null) && (
         <div className="flex flex-wrap gap-2 mb-6">
           <button
             onClick={() => setSelectedWave(null)}
-            className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
-              selectedWave === null
-                ? 'bg-purple-600 text-white'
-                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-            }`}
+            className={chipClass(selectedWave === null, 'bg-purple-600')}
           >
             All waves
           </button>
@@ -580,29 +506,27 @@ export function ExperimentDetail() {
               onClick={() =>
                 setSelectedWave(selectedWave === wave ? null : wave)
               }
-              className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
-                selectedWave === wave
-                  ? 'bg-purple-600 text-white'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-              }`}
+              className={chipClass(selectedWave === wave, 'bg-purple-600')}
             >
-              Wave {wave} ({waveCounts.get(wave) || 0})
+              Wave {wave}
             </button>
           ))}
         </div>
       )}
 
-      {/* Filtered count */}
-      {(selectedScanner || selectedWave !== null) && (
-        <p className="text-sm text-gray-500 mb-4">
-          Showing {filteredImages.length} of {totalImages} images
-        </p>
-      )}
-
       {/* File list table */}
-      {filteredImages.length === 0 ? (
+      {imagesError ? (
+        <div className="text-center py-12">
+          <p className="text-red-600">Couldn&apos;t load images</p>
+          <p className="text-sm text-gray-500 mt-1">{imagesError}</p>
+        </div>
+      ) : imagesLoading && images.length === 0 ? (
+        <div className="text-center py-12 text-gray-500">Loading images...</div>
+      ) : images.length === 0 ? (
         <div className="text-center py-12 text-gray-500">
-          No images match the current filters
+          {filtered
+            ? 'No images match the current filters'
+            : 'No images in this experiment'}
         </div>
       ) : (
         <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
@@ -647,183 +571,205 @@ export function ExperimentDetail() {
                 />
               </div>
             )}
+            {imagesLoading && (
+              <div className="ml-auto px-3 py-3 normal-case tracking-normal text-gray-400">
+                Loading…
+              </div>
+            )}
           </div>
 
-          {/* Table body — vertically scrollable */}
+          {/* Table body */}
           <div
+            ref={tableBodyRef}
             className="overflow-y-auto"
             style={{ maxHeight: 'calc(100vh - 420px)' }}
           >
-            {filteredImages.map((img) => (
-              <div key={img.path}>
-                {/* File row */}
-                <div
-                  className={`flex border-b cursor-pointer transition-colors ${
-                    expandedPath === img.path
-                      ? 'bg-blue-50 border-blue-200'
-                      : 'hover:bg-gray-50'
-                  }`}
-                  onClick={() => toggleExpand(img.path)}
-                >
-                  {/* TIFF icon */}
+            {images.map((img) => {
+              const verification = verificationOf(img);
+              return (
+                <div key={img.id} data-testid="image-row">
+                  {/* File row */}
                   <div
-                    style={{ width: colWidths.icon, minWidth: 40 }}
-                    className="flex-shrink-0 px-2 py-2.5 flex items-center justify-center"
+                    className={`flex border-b cursor-pointer transition-colors ${
+                      expandedPath === img.path
+                        ? 'bg-blue-50 border-blue-200'
+                        : 'hover:bg-gray-50'
+                    }`}
+                    onClick={() => toggleExpand(img.path)}
                   >
-                    <svg
-                      className="w-5 h-5 text-gray-400"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={1.5}
-                        d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"
-                      />
-                    </svg>
-                  </div>
-                  {/* Filename */}
-                  <div
-                    style={{ width: colWidths.filename, minWidth: 100 }}
-                    className="flex-shrink-0 px-3 py-2.5 overflow-x-auto whitespace-nowrap text-sm text-gray-900 font-medium"
-                    title={img.filename}
-                  >
-                    {img.filename}
-                  </div>
-                  {/* Plate ID */}
-                  <div
-                    style={{ width: colWidths.plate, minWidth: 80 }}
-                    className="flex-shrink-0 px-3 py-2.5 overflow-x-auto whitespace-nowrap text-sm text-gray-600 flex items-center gap-1.5"
-                    title={formatPlateIndex(img.plateIndex)}
-                  >
-                    {formatPlateIndex(img.plateIndex)}
-                    {img.verificationStatus === 'needs_review' && (
-                      <span
-                        className="text-xs font-medium text-amber-600"
-                        title="QR plate mapping inconsistent — needs manual review"
-                      >
-                        Needs Review
-                      </span>
-                    )}
-                    {img.verificationStatus === 'verified' && (
-                      <span className="text-xs text-green-600">✓</span>
-                    )}
-                  </div>
-                  {/* Wave number */}
-                  {hasMultipleWaves && (
+                    {/* TIFF icon */}
                     <div
-                      style={{ width: colWidths.wave, minWidth: 50 }}
-                      className="flex-shrink-0 px-3 py-2.5 text-sm text-gray-600"
+                      style={{ width: colWidths.icon, minWidth: 40 }}
+                      className="flex-shrink-0 px-2 py-2.5 flex items-center justify-center"
                     >
-                      {img.waveNumber}
+                      <svg
+                        className="w-5 h-5 text-gray-400"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                      >
+                        <path
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          strokeWidth={1.5}
+                          d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"
+                        />
+                      </svg>
+                    </div>
+                    {/* Filename */}
+                    <div
+                      style={{ width: colWidths.filename, minWidth: 100 }}
+                      className="flex-shrink-0 px-3 py-2.5 overflow-x-auto whitespace-nowrap text-sm text-gray-900 font-medium"
+                      title={img.filename}
+                    >
+                      {img.filename}
+                    </div>
+                    {/* Plate ID */}
+                    <div
+                      style={{ width: colWidths.plate, minWidth: 80 }}
+                      className="flex-shrink-0 px-3 py-2.5 overflow-x-auto whitespace-nowrap text-sm text-gray-600 flex items-center gap-1.5"
+                      title={formatPlateIndex(img.plateIndex)}
+                    >
+                      {formatPlateIndex(img.plateIndex)}
+                      {verification === 'needs_review' && (
+                        <span
+                          className="text-xs font-medium text-amber-600"
+                          title="QR plate mapping inconsistent — needs manual review"
+                        >
+                          Needs Review
+                        </span>
+                      )}
+                      {verification === 'verified' && (
+                        <span className="text-xs text-green-600">✓</span>
+                      )}
+                    </div>
+                    {/* Wave number */}
+                    {hasMultipleWaves && (
+                      <div
+                        style={{ width: colWidths.wave, minWidth: 50 }}
+                        className="flex-shrink-0 px-3 py-2.5 text-sm text-gray-600"
+                      >
+                        {img.waveNumber}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Expanded detail row */}
+                  {expandedPath === img.path && (
+                    <div className="border-b border-blue-200 bg-blue-50/50 p-5">
+                      <div className="flex gap-6">
+                        {/* Image preview */}
+                        <div className="flex-shrink-0">
+                          {expandedImageLoading ? (
+                            <div className="w-[300px] h-[225px] bg-gray-200 animate-pulse rounded-lg flex items-center justify-center text-gray-400 text-sm">
+                              Loading preview...
+                            </div>
+                          ) : expandedImageData ? (
+                            <img
+                              src={expandedImageData}
+                              alt={img.filename}
+                              className="max-w-[400px] max-h-[300px] rounded-lg border border-gray-200 shadow-sm"
+                            />
+                          ) : (
+                            <div className="w-[300px] h-[225px] bg-gray-100 rounded-lg flex items-center justify-center text-gray-400 text-sm">
+                              Failed to load preview
+                            </div>
+                          )}
+                        </div>
+                        {/* Metadata */}
+                        <div className="text-sm space-y-2 pt-1">
+                          <div>
+                            <span className="font-medium text-gray-500">
+                              Capture Date:
+                            </span>{' '}
+                            <span className="text-gray-900">
+                              {formatDate(img.captureDate)}
+                            </span>
+                          </div>
+                          {img.transplantDate && (
+                            <div>
+                              <span className="font-medium text-gray-500">
+                                Transplant Date:
+                              </span>{' '}
+                              <span className="text-gray-900">
+                                {formatDate(img.transplantDate)}
+                              </span>
+                            </div>
+                          )}
+                          {img.customNote && (
+                            <div>
+                              <span className="font-medium text-gray-500">
+                                Note:
+                              </span>{' '}
+                              <span className="text-gray-900">
+                                {img.customNote}
+                              </span>
+                            </div>
+                          )}
+                          {img.plateBarcode && (
+                            <div>
+                              <span className="font-medium text-gray-500">
+                                Barcode:
+                              </span>{' '}
+                              <span className="text-gray-900">
+                                {img.plateBarcode}
+                              </span>
+                            </div>
+                          )}
+                          <div>
+                            <span className="font-medium text-gray-500">
+                              Scanner:
+                            </span>{' '}
+                            <span className="text-gray-900">
+                              {scannerNames.get(img.scannerId) ?? 'Unknown'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="font-medium text-gray-500">
+                              Grid:
+                            </span>{' '}
+                            <span className="text-gray-900">
+                              {img.gridMode}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="font-medium text-gray-500">
+                              Plate:
+                            </span>{' '}
+                            <span className="text-gray-900">
+                              {formatPlateIndex(img.plateIndex)}
+                            </span>
+                          </div>
+                          {hasMultipleWaves && (
+                            <div>
+                              <span className="font-medium text-gray-500">
+                                Wave:
+                              </span>{' '}
+                              <span className="text-gray-900">
+                                {img.waveNumber}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
-
-                {/* Expanded detail row */}
-                {expandedPath === img.path && (
-                  <div className="border-b border-blue-200 bg-blue-50/50 p-5">
-                    <div className="flex gap-6">
-                      {/* Image preview */}
-                      <div className="flex-shrink-0">
-                        {expandedImageLoading ? (
-                          <div className="w-[300px] h-[225px] bg-gray-200 animate-pulse rounded-lg flex items-center justify-center text-gray-400 text-sm">
-                            Loading preview...
-                          </div>
-                        ) : expandedImageData ? (
-                          <img
-                            src={expandedImageData}
-                            alt={img.filename}
-                            className="max-w-[400px] max-h-[300px] rounded-lg border border-gray-200 shadow-sm"
-                          />
-                        ) : (
-                          <div className="w-[300px] h-[225px] bg-gray-100 rounded-lg flex items-center justify-center text-gray-400 text-sm">
-                            Failed to load preview
-                          </div>
-                        )}
-                      </div>
-                      {/* Metadata */}
-                      <div className="text-sm space-y-2 pt-1">
-                        <div>
-                          <span className="font-medium text-gray-500">
-                            Capture Date:
-                          </span>{' '}
-                          <span className="text-gray-900">
-                            {formatDate(img.captureDate)}
-                          </span>
-                        </div>
-                        {img.transplantDate && (
-                          <div>
-                            <span className="font-medium text-gray-500">
-                              Transplant Date:
-                            </span>{' '}
-                            <span className="text-gray-900">
-                              {formatDate(img.transplantDate)}
-                            </span>
-                          </div>
-                        )}
-                        {img.customNote && (
-                          <div>
-                            <span className="font-medium text-gray-500">
-                              Note:
-                            </span>{' '}
-                            <span className="text-gray-900">
-                              {img.customNote}
-                            </span>
-                          </div>
-                        )}
-                        {img.plateBarcode && (
-                          <div>
-                            <span className="font-medium text-gray-500">
-                              Barcode:
-                            </span>{' '}
-                            <span className="text-gray-900">
-                              {img.plateBarcode}
-                            </span>
-                          </div>
-                        )}
-                        <div>
-                          <span className="font-medium text-gray-500">
-                            Scanner:
-                          </span>{' '}
-                          <span className="text-gray-900">
-                            {img.scannerName}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="font-medium text-gray-500">
-                            Grid:
-                          </span>{' '}
-                          <span className="text-gray-900">{img.gridMode}</span>
-                        </div>
-                        <div>
-                          <span className="font-medium text-gray-500">
-                            Plate:
-                          </span>{' '}
-                          <span className="text-gray-900">
-                            {formatPlateIndex(img.plateIndex)}
-                          </span>
-                        </div>
-                        {hasMultipleWaves && (
-                          <div>
-                            <span className="font-medium text-gray-500">
-                              Wave:
-                            </span>{' '}
-                            <span className="text-gray-900">
-                              {img.waveNumber}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
+      )}
+
+      {!imagesError && (
+        <Pagination
+          page={page}
+          total={total}
+          pageSize={EXPERIMENT_IMAGES_PAGE_SIZE}
+          shown={images.length}
+          onPageChange={goToPage}
+          noun="images"
+        />
       )}
     </div>
   );

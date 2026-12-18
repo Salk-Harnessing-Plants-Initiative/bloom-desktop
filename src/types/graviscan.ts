@@ -182,6 +182,98 @@ export const GRAVISCAN_RESOLUTIONS = [200, 400, 600, 800, 1200, 1600] as const;
  */
 export const SCAN_FILES_PAGE_SIZE = 10;
 
+// ─── Browse Scans ──────────────────────────────────────────────────────────
+
+/** Waves per page on the GraviScan Browse Scans list. */
+export const BROWSE_WAVES_PAGE_SIZE = 10;
+
+/** Images per page on a GraviScan experiment's page. */
+export const EXPERIMENT_IMAGES_PAGE_SIZE = 10;
+
+/** One row of the Browse Scans list: one wave of one experiment. */
+export interface WaveRow {
+  experimentId: string;
+  experimentName: string;
+  scientistName: string | null;
+  waveNumber: number;
+  /** Start of the wave's newest scan session (ISO). */
+  lastScannedAt: string;
+}
+
+export interface BrowseWavesFilters {
+  experimentName?: string;
+  accession?: string;
+  /** YYYY-MM-DD; keeps waves with a session started on or after this day. */
+  dateFrom?: string;
+  /** YYYY-MM-DD; keeps waves with a session started on or before this day. */
+  dateTo?: string;
+}
+
+export interface BrowseWavesResult {
+  waves: WaveRow[];
+  /** Waves matching the filters. */
+  total: number;
+  /** The page returned, counted from 0. */
+  page: number;
+}
+
+/** A wave of an experiment and the set cycles of each of its sessions. */
+export interface WaveCycles {
+  waveNumber: number;
+  /** Set cycles (`total_cycles`) of each session of the wave, oldest first. */
+  cycles: number[];
+}
+
+/** An experiment's page header, read without its scan or image rows. */
+export interface ExperimentDetailHeader {
+  id: string;
+  name: string;
+  species: string;
+  scientistName: string | null;
+  accessionName: string | null;
+  phenotypers: string[];
+  waves: WaveCycles[];
+  scanners: Array<{ id: string; name: string }>;
+  /** Verification status per plate: "scannerId:plateIndex" → status */
+  verificationStatusMap: Record<string, string>;
+}
+
+/** One row of an experiment's image table. */
+export interface ExperimentImageRow {
+  id: string;
+  path: string;
+  filename: string;
+  /** Bloom upload status */
+  status: string;
+  scannerId: string;
+  plateIndex: string;
+  plateBarcode: string | null;
+  /** ISO */
+  captureDate: string;
+  waveNumber: number;
+  cycleNumber: number | null;
+  gridMode: string;
+  /** ISO */
+  transplantDate: string | null;
+  customNote: string | null;
+}
+
+export interface ExperimentImagesQuery {
+  experimentId: string;
+  scannerId?: string | null;
+  waveNumber?: number | null;
+  /** Counted from 0. */
+  page?: number;
+}
+
+export interface ExperimentImagesResult {
+  images: ExperimentImageRow[];
+  /** Images matching the filters. */
+  total: number;
+  /** The page returned, counted from 0. */
+  page: number;
+}
+
 export type GraviScanResolution = (typeof GRAVISCAN_RESOLUTIONS)[number];
 
 /**
