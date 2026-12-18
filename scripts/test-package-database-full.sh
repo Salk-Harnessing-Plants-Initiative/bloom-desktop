@@ -127,8 +127,11 @@ echo "----------------------------------------"
 echo "(This will run for up to ${TIMEOUT} seconds)"
 echo ""
 
-# Run app in background and capture output
-"$APP_PATH" > "$LOG_FILE" 2>&1 &
+# Run app in background and capture output. Electron's own logging and
+# stack dumps are on, so an error raised while the app loads (which Electron
+# otherwise shows only in a dialog nobody sees on CI) reaches the log.
+ELECTRON_ENABLE_LOGGING=1 ELECTRON_ENABLE_STACK_DUMPING=1 \
+  "$APP_PATH" > "$LOG_FILE" 2>&1 &
 APP_PID=$!
 
 # Wait for app to initialize (max TIMEOUT seconds)
@@ -160,6 +163,14 @@ while [ $ELAPSED -lt $TIMEOUT ]; do
   show_progress $ELAPSED $TIMEOUT
 done
 
+# Whether the app was still running, or had already exited, says whether
+# it hung or crashed.
+if kill -0 $APP_PID 2>/dev/null; then
+  APP_STATE="still running"
+else
+  APP_STATE="already exited"
+fi
+
 # Kill the app
 echo ""
 echo "Stopping app..."
@@ -174,11 +185,22 @@ echo ""
 
 if [ "$INITIALIZED" != true ]; then
   echo "[FAIL] Timeout: Database did not initialize within ${TIMEOUT}s"
+  echo "The app was ${APP_STATE} at the timeout."
   echo ""
   echo "App output:"
   echo "------------------------"
   cat "$LOG_FILE"
   echo ""
+  if [ "$PLATFORM" = "Darwin" ]; then
+    # A crash leaves a report here; show the start of the newest one.
+    REPORT=$(ls -t "$HOME/Library/Logs/DiagnosticReports/"*Bloom* 2>/dev/null | head -1 || true)
+    if [ -n "$REPORT" ]; then
+      echo "Crash report: $REPORT"
+      echo "------------------------"
+      head -80 "$REPORT"
+      echo ""
+    fi
+  fi
   exit 1
 fi
 
