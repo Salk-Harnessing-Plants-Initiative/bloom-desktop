@@ -127,9 +127,19 @@ echo "----------------------------------------"
 echo "(This will run for up to ${TIMEOUT} seconds)"
 echo ""
 
-# Run app in background and capture output. Electron's own logging and
-# stack dumps are on, so an error raised while the app loads (which Electron
-# otherwise shows only in a dialog nobody sees on CI) reaches the log.
+# An error thrown while the app loads makes Electron show a dialog and wait,
+# which nobody can click on CI. Load a small handler first that prints the
+# error and exits instead. It does nothing when the app starts normally.
+CATCH_FILE="$(mktemp -t bloom-catch-load-error).js"
+cat > "$CATCH_FILE" <<'CATCH'
+process.on('uncaughtException', (error) => {
+  console.error('[Package test] Error while the app loaded:', error && error.stack ? error.stack : error);
+  process.exit(1);
+});
+CATCH
+
+# Run app in background and capture output, with Electron's own logging on.
+NODE_OPTIONS="--require $CATCH_FILE" \
 ELECTRON_ENABLE_LOGGING=1 ELECTRON_ENABLE_STACK_DUMPING=1 \
   "$APP_PATH" > "$LOG_FILE" 2>&1 &
 APP_PID=$!
@@ -152,6 +162,10 @@ while [ $ELAPSED -lt $TIMEOUT ]; do
       :  # No errors, continue
     else
       kill $APP_PID 2>/dev/null || true
+      echo ""
+      echo "App output:"
+      echo "------------------------"
+      cat "$LOG_FILE"
       exit 1
     fi
   fi
