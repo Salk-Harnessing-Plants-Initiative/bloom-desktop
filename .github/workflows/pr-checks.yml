@@ -608,6 +608,15 @@ jobs:
       - name: Test packaged app database initialization
         run: npm run test:package:database
 
+      - name: Upload a screenshot of the packaged app on failure
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: packaged-app-screenshot
+          path: /tmp/bloom-package-test-screen.png
+          if-no-files-found: ignore
+          retention-days: 7
+
   all-checks-passed:
     name: All Checks Passed
     runs-on: ubuntu-latest

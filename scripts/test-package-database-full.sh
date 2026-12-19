@@ -127,19 +127,7 @@ echo "----------------------------------------"
 echo "(This will run for up to ${TIMEOUT} seconds)"
 echo ""
 
-# An error thrown while the app loads makes Electron show a dialog and wait,
-# which nobody can click on CI. Load a small handler first that prints the
-# error and exits instead. It does nothing when the app starts normally.
-CATCH_FILE="$(mktemp -t bloom-catch-load-error).js"
-cat > "$CATCH_FILE" <<'CATCH'
-process.on('uncaughtException', (error) => {
-  console.error('[Package test] Error while the app loaded:', error && error.stack ? error.stack : error);
-  process.exit(1);
-});
-CATCH
-
 # Run app in background and capture output, with Electron's own logging on.
-NODE_OPTIONS="--require $CATCH_FILE" \
 ELECTRON_ENABLE_LOGGING=1 ELECTRON_ENABLE_STACK_DUMPING=1 \
   "$APP_PATH" > "$LOG_FILE" 2>&1 &
 APP_PID=$!
@@ -183,6 +171,12 @@ SAMPLE_FILE="/tmp/bloom-package-test-sample.txt"
 if kill -0 $APP_PID 2>/dev/null; then
   APP_STATE="still running"
   if [ "$INITIALIZED" != true ] && [ "$PLATFORM" = "Darwin" ]; then
+    # An error thrown while the app loads is shown in a dialog that waits
+    # for a click. Save a picture of the screen (uploaded with the CI run)
+    # and try to read the dialog's text.
+    screencapture -x /tmp/bloom-package-test-screen.png 2>/dev/null || true
+    osascript -e 'tell application "System Events" to get value of every static text of every window of (first process whose unix id is '"$APP_PID"')' \
+      > /tmp/bloom-package-test-dialog.txt 2>&1 || true
     # Record what each thread of the hung app is doing.
     sample $APP_PID 5 -file "$SAMPLE_FILE" >/dev/null 2>&1 || true
     # Electron's helper processes, and any dialog it opened.
@@ -217,6 +211,12 @@ if [ "$INITIALIZED" != true ]; then
     echo "App processes at the timeout:"
     echo "------------------------"
     cat /tmp/bloom-package-test-ps.txt
+    echo ""
+  fi
+  if [ -s /tmp/bloom-package-test-dialog.txt ]; then
+    echo "Text in the app's dialog:"
+    echo "------------------------"
+    cat /tmp/bloom-package-test-dialog.txt
     echo ""
   fi
   if [ -s "$SAMPLE_FILE" ]; then
