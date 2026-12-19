@@ -127,8 +127,9 @@ echo "----------------------------------------"
 echo "(This will run for up to ${TIMEOUT} seconds)"
 echo ""
 
-# Run app in background and capture output
-"$APP_PATH" > "$LOG_FILE" 2>&1 &
+# Run app in background and capture output, with Electron's own logging on.
+ELECTRON_ENABLE_LOGGING=1 ELECTRON_ENABLE_STACK_DUMPING=1 \
+  "$APP_PATH" > "$LOG_FILE" 2>&1 &
 APP_PID=$!
 
 # Wait for app to initialize (max TIMEOUT seconds)
@@ -149,6 +150,10 @@ while [ $ELAPSED -lt $TIMEOUT ]; do
       :  # No errors, continue
     else
       kill $APP_PID 2>/dev/null || true
+      echo ""
+      echo "App output:"
+      echo "------------------------"
+      cat "$LOG_FILE"
       exit 1
     fi
   fi
@@ -159,6 +164,28 @@ while [ $ELAPSED -lt $TIMEOUT ]; do
   # Show progress every 5 seconds
   show_progress $ELAPSED $TIMEOUT
 done
+
+# Whether the app was still running, or had already exited, says whether
+# it hung or crashed.
+SAMPLE_FILE="/tmp/bloom-package-test-sample.txt"
+if kill -0 $APP_PID 2>/dev/null; then
+  APP_STATE="still running"
+  if [ "$INITIALIZED" != true ] && [ "$PLATFORM" = "Darwin" ]; then
+    # An error thrown while the app loads is shown in a dialog that waits
+    # for a click. Save a picture of the screen (uploaded with the CI run)
+    # and try to read the dialog's text.
+    screencapture -x /tmp/bloom-package-test-screen.png 2>/dev/null || true
+    osascript -e 'tell application "System Events" to get value of every static text of every window of (first process whose unix id is '"$APP_PID"')' \
+      > /tmp/bloom-package-test-dialog.txt 2>&1 || true
+    # Record what each thread of the hung app is doing.
+    sample $APP_PID 5 -file "$SAMPLE_FILE" >/dev/null 2>&1 || true
+    # Electron's helper processes, and any dialog it opened.
+    ps -ax -o pid,ppid,stat,etime,command | grep -i "bloom" | grep -v grep \
+      > /tmp/bloom-package-test-ps.txt || true
+  fi
+else
+  APP_STATE="already exited"
+fi
 
 # Kill the app
 echo ""
@@ -174,11 +201,41 @@ echo ""
 
 if [ "$INITIALIZED" != true ]; then
   echo "[FAIL] Timeout: Database did not initialize within ${TIMEOUT}s"
+  echo "The app was ${APP_STATE} at the timeout."
   echo ""
   echo "App output:"
   echo "------------------------"
   cat "$LOG_FILE"
   echo ""
+  if [ -s /tmp/bloom-package-test-ps.txt ]; then
+    echo "App processes at the timeout:"
+    echo "------------------------"
+    cat /tmp/bloom-package-test-ps.txt
+    echo ""
+  fi
+  if [ -s /tmp/bloom-package-test-dialog.txt ]; then
+    echo "Text in the app's dialog:"
+    echo "------------------------"
+    cat /tmp/bloom-package-test-dialog.txt
+    echo ""
+  fi
+  if [ -s "$SAMPLE_FILE" ]; then
+    # The main thread's stack shows where the app is waiting.
+    echo "Where the app was waiting (macOS sample, main thread first):"
+    echo "------------------------"
+    head -150 "$SAMPLE_FILE"
+    echo ""
+  fi
+  if [ "$PLATFORM" = "Darwin" ]; then
+    # A crash leaves a report here; show the start of the newest one.
+    REPORT=$(ls -t "$HOME/Library/Logs/DiagnosticReports/"*Bloom* 2>/dev/null | head -1 || true)
+    if [ -n "$REPORT" ]; then
+      echo "Crash report: $REPORT"
+      echo "------------------------"
+      head -80 "$REPORT"
+      echo ""
+    fi
+  fi
   exit 1
 fi
 
