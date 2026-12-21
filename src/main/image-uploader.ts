@@ -14,7 +14,7 @@
  * Related: openspec/changes/fix-upload-database-registration
  */
 
-import { PrismaClient, Prisma } from '@prisma/client';
+import type { PrismaClient, Prisma } from '@prisma/client';
 import type { ImageStatus } from '../types/database';
 import { loadEnvConfig } from './config-store';
 import path from 'path';
