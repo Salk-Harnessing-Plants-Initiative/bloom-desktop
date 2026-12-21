@@ -249,5 +249,5 @@ jobs:
         if: failure()
         with:
           name: packaged-app-screenshot
-          path: /tmp/bloom-package-test-screen.png
+          path: ${{ env.BLOOM_PACKAGE_TEST_DIR }}/screen.png
           if-no-files-found: ignore

@@ -25,20 +25,26 @@ source "$SCRIPT_DIR/lib/verify-database.sh"
 
 # Configuration
 TIMEOUT=30  # seconds
-LOG_FILE="/tmp/bloom-package-test.log"
 PLATFORM=$(uname -s)
 
 # Never touch a real database. Everything this test creates lives in a new,
 # empty directory: the app gets its own test database through
 # BLOOM_DATABASE_URL (it reads that before its default ~/.bloom/data/bloom.db),
 # and HOME points there too, so the app doesn't read a real ~/.bloom/.env.
-# The directory is new, so there is nothing to delete first.
+# The directory is new, so there is nothing to delete first, and the log and
+# diagnostic files go there too. It is left in place after the run.
 REAL_HOME="$HOME"
 TMP_ROOT="${TMPDIR:-/tmp}"
 TEST_DIR="$(mktemp -d "${TMP_ROOT%/}/bloom-package-test.XXXXXX")"
 DB_PATH="$TEST_DIR/bloom-package-test.db"
 export BLOOM_DATABASE_URL="file:$DB_PATH"
 export HOME="$TEST_DIR"
+LOG_FILE="$TEST_DIR/app.log"
+SCREENSHOT_FILE="$TEST_DIR/screen.png"
+# In CI, tell later steps where the screenshot is (uploaded on failure).
+if [ -n "${GITHUB_ENV:-}" ]; then
+  echo "BLOOM_PACKAGE_TEST_DIR=$TEST_DIR" >> "$GITHUB_ENV"
+fi
 
 # Platform-specific app path
 if [ "$PLATFORM" = "Darwin" ]; then
@@ -75,8 +81,6 @@ fi
 echo "[PASS] Found packaged app"
 echo ""
 
-# Clean up any previous test artifacts
-rm -f "$LOG_FILE"
 
 # =========================================
 # Step 1: Apply schema externally (BEFORE app launch)
@@ -181,21 +185,21 @@ done
 
 # Whether the app was still running, or had already exited, says whether
 # it hung or crashed.
-SAMPLE_FILE="/tmp/bloom-package-test-sample.txt"
+SAMPLE_FILE="$TEST_DIR/sample.txt"
 if kill -0 $APP_PID 2>/dev/null; then
   APP_STATE="still running"
   if [ "$INITIALIZED" != true ] && [ "$PLATFORM" = "Darwin" ]; then
     # An error thrown while the app loads is shown in a dialog that waits
     # for a click. Save a picture of the screen (uploaded with the CI run)
     # and try to read the dialog's text.
-    screencapture -x /tmp/bloom-package-test-screen.png 2>/dev/null || true
+    screencapture -x "$SCREENSHOT_FILE" 2>/dev/null || true
     osascript -e 'tell application "System Events" to get value of every static text of every window of (first process whose unix id is '"$APP_PID"')' \
-      > /tmp/bloom-package-test-dialog.txt 2>&1 || true
+      > "$TEST_DIR/dialog.txt" 2>&1 || true
     # Record what each thread of the hung app is doing.
     sample $APP_PID 5 -file "$SAMPLE_FILE" >/dev/null 2>&1 || true
     # Electron's helper processes, and any dialog it opened.
     ps -ax -o pid,ppid,stat,etime,command | grep -i "bloom" | grep -v grep \
-      > /tmp/bloom-package-test-ps.txt || true
+      > "$TEST_DIR/ps.txt" || true
   fi
 else
   APP_STATE="already exited"
@@ -221,16 +225,16 @@ if [ "$INITIALIZED" != true ]; then
   echo "------------------------"
   cat "$LOG_FILE"
   echo ""
-  if [ -s /tmp/bloom-package-test-ps.txt ]; then
+  if [ -s "$TEST_DIR/ps.txt" ]; then
     echo "App processes at the timeout:"
     echo "------------------------"
-    cat /tmp/bloom-package-test-ps.txt
+    cat "$TEST_DIR/ps.txt"
     echo ""
   fi
-  if [ -s /tmp/bloom-package-test-dialog.txt ]; then
+  if [ -s "$TEST_DIR/dialog.txt" ]; then
     echo "Text in the app's dialog:"
     echo "------------------------"
-    cat /tmp/bloom-package-test-dialog.txt
+    cat "$TEST_DIR/dialog.txt"
     echo ""
   fi
   if [ -s "$SAMPLE_FILE" ]; then
@@ -321,8 +325,9 @@ else
 fi
 
 # The app must have opened this test's database, not a default one.
-if grep "\[Database\] Using BLOOM_DATABASE_URL" "$LOG_FILE" | grep -qF "$(basename "$DB_PATH")"; then
+if grep "\[Database\] Using BLOOM_DATABASE_URL" "$LOG_FILE" | grep -qF "$DB_PATH"; then
   echo "  [PASS] App opened the test database"
+  grep "\[Database\] Using BLOOM_DATABASE_URL" "$LOG_FILE" | head -1
 else
   echo "[FAIL] The app didn't report opening the test database ($DB_PATH)"
   grep "\[Database\]" "$LOG_FILE" | head -5 || true
@@ -331,6 +336,7 @@ fi
 
 echo ""
 echo "[PASS] All tests passed!"
+echo "Test files kept in: $TEST_DIR"
 echo ""
 
 exit 0
