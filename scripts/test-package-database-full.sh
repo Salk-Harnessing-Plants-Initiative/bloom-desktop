@@ -33,7 +33,12 @@ if [ "$PLATFORM" = "Darwin" ]; then
   APP_PATH="out/Bloom Desktop-darwin-arm64/Bloom Desktop.app/Contents/MacOS/Bloom Desktop"
   DB_PATH="$HOME/.bloom/data/bloom.db"
 elif [ "$PLATFORM" = "Linux" ]; then
-  APP_PATH="out/Bloom Desktop-linux-x64/bloom-desktop"
+  # forge.config.ts sets executableName to the app name ("Bloom Desktop" for
+  # the full app); older docs give bloom-desktop. Use whichever exists.
+  APP_PATH="out/Bloom Desktop-linux-x64/Bloom Desktop"
+  if [ ! -f "$APP_PATH" ] && [ -f "out/Bloom Desktop-linux-x64/bloom-desktop" ]; then
+    APP_PATH="out/Bloom Desktop-linux-x64/bloom-desktop"
+  fi
   DB_PATH="$HOME/.bloom/data/bloom.db"
 else
   echo "[ERROR] Unsupported platform: $PLATFORM"

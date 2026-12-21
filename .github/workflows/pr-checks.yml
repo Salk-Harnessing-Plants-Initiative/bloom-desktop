@@ -30,10 +30,14 @@ jobs:
   # 5. test-python: pytest with 80% coverage (Linux only)
   # 6. test-e2e-coverage: IPC handler test coverage check with 90% minimum (Linux only)
   # 7. test-integration: IPC, camera, DAQ, scanner, and scanner-database tests
-  #    across Linux, macOS, Windows
+  #    across Linux and Windows
   # 8. test-e2e-dev: Playwright E2E tests with webpack dev build
-  #    across Linux, macOS, Windows
-  # 9. test-package-database: Packaged app database initialization (macOS only)
+  #    across Linux and Windows
+  # 9. test-package-database: Packaged app database initialization (Linux)
+  #
+  # No macOS on PRs: no scanning station runs it, and the organization's few
+  # macOS runners made every PR wait. macos-checks.yml runs the macOS jobs on
+  # demand (Actions > macOS Checks > Run workflow).
   # 10. all-checks-passed: Summary job (only runs if all pass)
   #
   # All integration tests use mock hardware for CI environment
@@ -276,7 +280,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # No macOS on PRs: see macos-checks.yml.
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Checkout code
@@ -323,7 +328,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # No macOS on PRs: see macos-checks.yml.
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Checkout code
@@ -464,8 +470,8 @@ jobs:
       fail-fast: false # Continue running on other platforms even if one fails
       matrix:
         # Pinned: Playwright can't install Chromium on the newer image that
-        # ubuntu-latest points to.
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        # ubuntu-latest points to. No macOS on PRs: see macos-checks.yml.
+        os: [ubuntu-24.04, windows-latest]
 
     steps:
       - name: Checkout code
@@ -574,15 +580,22 @@ jobs:
             test-results/
           retention-days: 7
 
-  # Test packaged app database integration (macOS only for speed)
+  # Test packaged app database integration, on Linux (what the GraviScan rig
+  # runs). The macOS version runs on demand in macos-checks.yml.
   test-package-database:
     needs: build-python
-    name: Test - Packaged App Database (macOS)
-    runs-on: macos-latest
+    name: Test - Packaged App Database (Linux)
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
+
+      # build:native compiles the Linux-only libusb filter shim.
+      - name: Install system dependencies for the native build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libusb-1.0-0-dev pkg-config
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -628,8 +641,12 @@ jobs:
       - name: Package application
         run: npm run package
 
+      # A virtual display for the app's window; Chromium's sandbox can't start
+      # on the Ubuntu runners (the dev-build E2E job turns it off the same way).
       - name: Test packaged app database initialization
-        run: npm run test:package:database
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" npm run test:package:database
+        env:
+          ELECTRON_DISABLE_SANDBOX: 1
 
       - name: Upload a screenshot of the packaged app on failure
         uses: actions/upload-artifact@v4

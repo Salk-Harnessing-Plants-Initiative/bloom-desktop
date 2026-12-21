@@ -1,0 +1,252 @@
+name: macOS Checks
+
+# The macOS jobs that used to run on every PR in pr-checks.yml. No scanning
+# station runs macOS (CylinderScan is Windows, GraviScan is Linux), and the
+# organization's few macOS runners made every PR wait for them, so PRs now
+# test Linux and Windows only, and this workflow runs macOS when asked:
+# Actions > macOS Checks > Run workflow, on any branch.
+#
+# The jobs are copied from pr-checks.yml with the matrix fixed to macOS. When
+# a job's steps change there, change them here too.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read # Read repository contents
+
+jobs:
+  build-python:
+    name: Build - Python Executable (macOS)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      # Same cache as pr-checks.yml's build-python (see the key there).
+      - name: Restore Python executable from cache
+        id: python-exe-cache
+        uses: actions/cache@v4
+        with:
+          path: dist/
+          key: python-exe-v1-${{ runner.os }}-${{ runner.arch }}-py3.12-${{ hashFiles('python/**', 'pyproject.toml', 'uv.lock') }}
+
+      - name: Setup uv
+        if: steps.python-exe-cache.outputs.cache-hit != 'true'
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: 'pyproject.toml'
+          python-version: '3.12'
+
+      - name: Build Python executable
+        if: steps.python-exe-cache.outputs.cache-hit != 'true'
+        run: |
+          uv sync --extra dev --frozen
+          uv run pyinstaller python/main.spec
+
+      - name: Upload Python executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-executable-${{ runner.os }}
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+  test-integration:
+    needs: build-python
+    name: Test - Integration (macOS)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Cache node_modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node-modules-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-modules-
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: 'pyproject.toml'
+          python-version: '3.12'
+
+      - name: Download Python executable
+        uses: actions/download-artifact@v4
+        with:
+          name: python-executable-${{ runner.os }}
+          path: dist/
+
+      - name: Make executable
+        run: chmod +x dist/bloom-hardware
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Run IPC integration tests
+        run: npm run test:ipc
+
+      - name: Run camera integration tests
+        run: npm run test:camera
+
+      - name: Run DAQ integration tests
+        run: npm run test:daq
+
+      - name: Run Scanner integration tests
+        run: npm run test:scanner
+
+      - name: Generate Prisma Client for database tests
+        run: npx prisma generate
+        env:
+          BLOOM_DATABASE_URL: 'file:./dev.db'
+
+      - name: Run Scanner-Database integration tests
+        run: npm run test:scanner-database
+
+  # One job, not sharded: this workflow runs on demand, so it doesn't need to
+  # finish fast, and one job uses one of the few macOS runners.
+  test-e2e-dev:
+    needs: build-python
+    name: Test - E2E Dev Build (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Cache node_modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node-modules-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-modules-
+
+      - name: Download Python executable
+        uses: actions/download-artifact@v4
+        with:
+          name: python-executable-${{ runner.os }}
+          path: dist/
+
+      - name: Make executable
+        run: chmod +x dist/bloom-hardware
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        env:
+          BLOOM_DATABASE_URL: 'file:./dev.db'
+
+      - name: Start Electron Forge dev server in background
+        shell: bash
+        run: |
+          npm run start &
+          echo $! > electron-forge.pid
+          node scripts/wait-for-dev-server.js 180
+
+      - name: Run Playwright E2E tests
+        run: npm run test:e2e
+        env:
+          CI: true
+
+      - name: Stop Electron Forge dev server
+        if: always()
+        run: node scripts/stop-electron-forge.js
+
+      - name: Upload Playwright test results
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-results-macos
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
+  test-package-database:
+    needs: build-python
+    name: Test - Packaged App Database (macOS)
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Cache node_modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node-modules-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-modules-
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: 'pyproject.toml'
+          python-version: '3.12'
+
+      - name: Download Python executable
+        uses: actions/download-artifact@v4
+        with:
+          name: python-executable-${{ runner.os }}
+          path: dist/
+
+      - name: Make executable
+        run: chmod +x dist/bloom-hardware
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        env:
+          BLOOM_DATABASE_URL: 'file:./dev.db'
+
+      - name: Package application
+        run: npm run package
+
+      - name: Test packaged app database initialization
+        run: npm run test:package:database
+
+      - name: Upload a screenshot of the packaged app on failure
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: packaged-app-screenshot
+          path: /tmp/bloom-package-test-screen.png
+          if-no-files-found: ignore
