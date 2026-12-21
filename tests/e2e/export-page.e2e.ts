@@ -8,80 +8,74 @@
  * full export run, and re-running against a destination that already has
  * some/all files present.
  *
- * **Database Isolation:** fresh SQLite file per test (see TEST_DB_PATH).
- * **Filesystem isolation:** a fresh scans directory and destination
- * directory per test, both under a temp directory (see TEST_SCANS_DIR /
+ * **Database Isolation:** the app is launched once for the file and shared
+ * (see helpers/shared-app.ts); the SQLite file (see TEST_DB_PATH) is emptied
+ * before each test.
+ * **Filesystem isolation:** one scans directory for the file (the app reads
+ * it from ~/.bloom/.env), emptied after each test, and a fresh destination
+ * directory per test, all under a temp directory (see testScansDir /
  * per-test destination dirs) — real files are read/copied for real, not
  * mocked, since that's the behavior under test.
  *
  * Related: openspec/changes/add-cylinderscan-export-page/
  */
 
-import {
-  test,
-  expect,
-  _electron as electron,
-  ElectronApplication,
-  Page,
-} from '@playwright/test';
+import { test, expect, ElectronApplication, Page } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
-import { closeElectronApp } from './helpers/electron-cleanup';
-import { waitForAppReady } from './helpers/app-ready';
-import { getMainWindow } from './helpers/main-window';
 import {
   createTestBloomConfig,
   cleanupTestBloomConfig,
 } from './helpers/bloom-config';
-import { resetTestDatabase } from './helpers/test-database';
+import {
+  closeSharedApp,
+  launchSharedApp,
+  resetSharedApp,
+  SharedApp,
+} from './helpers/shared-app';
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const electronPath: string = require('electron');
-
+let app: SharedApp | undefined;
 let electronApp: ElectronApplication;
 let window: Page;
 let prisma: PrismaClient;
 let testScansDir: string;
 
 const TEST_DB_PATH = path.join(__dirname, 'export-page-test.db');
-const TEST_DB_URL = `file:${TEST_DB_PATH}`;
 
-async function launchElectronApp() {
-  const appRoot = path.join(__dirname, '../..');
-  const args = [path.join(appRoot, '.webpack/main/index.js')];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
-    args.push('--no-sandbox');
-  }
-
-  electronApp = await electron.launch({
-    executablePath: electronPath,
-    args,
-    cwd: appRoot,
-    env: {
-      ...process.env,
-      BLOOM_DATABASE_URL: TEST_DB_URL,
-      NODE_ENV: 'test',
-    } as Record<string, string>,
-  });
-
-  window = await getMainWindow(electronApp);
-  await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
-  await waitForAppReady(window);
-}
+/** Where mockDirectoryPicker keeps the real `dialog.showOpenDialog`, in the
+ * main process, so restoreDirectoryPicker can put it back. */
+const ORIGINAL_PICKER_KEY = '__bloomE2eOriginalShowOpenDialog';
 
 /** Mocks the native directory picker to resolve to `destDir`, the standard
  * technique for testing Electron's `dialog.showOpenDialog` under Playwright
- * (which cannot drive a real OS dialog). */
+ * (which cannot drive a real OS dialog). The mock lives in the main process,
+ * which the next test shares, so afterEach undoes it (restoreDirectoryPicker). */
 async function mockDirectoryPicker(destDir: string) {
-  await electronApp.evaluate(({ dialog }, dir) => {
-    dialog.showOpenDialog = (async () => ({
-      canceled: false,
-      filePaths: [dir],
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    })) as any;
-  }, destDir);
+  await electronApp.evaluate(
+    ({ dialog }, { dir, key }) => {
+      const store = globalThis as unknown as Record<string, unknown>;
+      if (!(key in store)) store[key] = dialog.showOpenDialog;
+      dialog.showOpenDialog = (async () => ({
+        canceled: false,
+        filePaths: [dir],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      })) as any;
+    },
+    { dir: destDir, key: ORIGINAL_PICKER_KEY }
+  );
+}
+
+/** Puts back the real `dialog.showOpenDialog` if mockDirectoryPicker replaced it. */
+async function restoreDirectoryPicker() {
+  await electronApp.evaluate(({ dialog }, key) => {
+    const store = globalThis as unknown as Record<string, unknown>;
+    if (key in store) {
+      dialog.showOpenDialog = store[key] as typeof dialog.showOpenDialog;
+      delete store[key];
+    }
+  }, ORIGINAL_PICKER_KEY);
 }
 
 /** Creates a real scan folder on disk under `testScansDir`, plus a matching `Scan` row. */
@@ -144,28 +138,51 @@ async function createScanFixture(overrides: {
   return { scan, experiment, phenotyper, scientist };
 }
 
-test.beforeEach(async () => {
+/**
+ * Launch the app once for the whole file (see helpers/shared-app.ts). The scans
+ * directory goes into ~/.bloom/.env, which the app reads, so it is made here
+ * and kept for the whole file.
+ */
+test.beforeAll(async () => {
   testScansDir = fs.mkdtempSync(
     path.join(os.tmpdir(), 'bloom-e2e-export-scans-')
   );
   createTestBloomConfig(testScansDir);
-
-  if (fs.existsSync(TEST_DB_PATH)) fs.unlinkSync(TEST_DB_PATH);
-
-  resetTestDatabase(TEST_DB_PATH);
-
-  prisma = new PrismaClient({ datasources: { db: { url: TEST_DB_URL } } });
-  await prisma.$connect();
-
-  await launchElectronApp();
+  app = await launchSharedApp({ dbPath: TEST_DB_PATH });
+  ({ electronApp, window, prisma } = app);
 });
 
+/**
+ * Before each test: empty the database, clear the session, reload the page.
+ */
+test.beforeEach(async () => {
+  if (!app) throw new Error('The app failed to launch in beforeAll');
+  await resetSharedApp(app);
+});
+
+/**
+ * After each test: undo the directory-picker mock and empty the scans
+ * directory, so the next test starts with neither.
+ */
 test.afterEach(async () => {
-  if (prisma) await prisma.$disconnect();
-  await closeElectronApp(electronApp);
-  if (fs.existsSync(TEST_DB_PATH)) fs.unlinkSync(TEST_DB_PATH);
+  if (app) await restoreDirectoryPicker();
+  if (!testScansDir) return;
+  for (const entry of fs.readdirSync(testScansDir)) {
+    fs.rmSync(path.join(testScansDir, entry), { recursive: true, force: true });
+  }
+});
+
+/**
+ * After the file: close the app, delete the test database, restore
+ * ~/.bloom/.env, and remove the scans directory.
+ */
+test.afterAll(async () => {
+  await closeSharedApp(app);
+  app = undefined;
   cleanupTestBloomConfig();
-  fs.rmSync(testScansDir, { recursive: true, force: true });
+  if (testScansDir) {
+    fs.rmSync(testScansDir, { recursive: true, force: true });
+  }
 });
 
 /** Opens the seeded experiment and its only day, showing its scans (#436). */

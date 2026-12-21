@@ -9,7 +9,7 @@
  * 1. Start Electron Forge dev server: `npm run start` (keep running in Terminal 1)
  * 2. Run E2E tests: `npm run test:e2e` (in Terminal 2)
  *
- * The Electron app loads the renderer from Electron Forge's dev server on port 9000.
+ * The Electron app loads the renderer from Electron Forge's dev server on port 3000.
  * The dev server MUST be running or the Electron window will be blank.
  *
  * **Test Focus:**
@@ -26,7 +26,9 @@
  *
  * **Database Isolation:**
  * - Test database: tests/e2e/accessions-ui-test.db
- * - Created fresh for each test via BLOOM_DATABASE_URL environment variable
+ * - Copied fresh from the template once per file and passed to the app via
+ *   BLOOM_DATABASE_URL; the app is launched once and every table is emptied
+ *   before each test
  * - Main process uses test database, dev server only serves UI
  *
  * **TESTING BEST PRACTICES (Lessons Learned):**
@@ -68,114 +70,55 @@
  * Related: openspec/changes/add-accessions-management-ui/
  */
 
-import {
-  test,
-  expect,
-  _electron as electron,
-  ElectronApplication,
-  Page,
-} from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
 import * as path from 'path';
-import * as fs from 'fs';
-import { closeElectronApp } from './helpers/electron-cleanup';
-import { waitForAppReady } from './helpers/app-ready';
-import { getMainWindow } from './helpers/main-window';
 import {
   createTestBloomConfig,
   cleanupTestBloomConfig,
 } from './helpers/bloom-config';
+import {
+  closeSharedApp,
+  launchSharedApp,
+  resetSharedApp,
+  SharedApp,
+} from './helpers/shared-app';
 import { validAccession, createAccessionData } from '../fixtures/accessions';
-import { resetTestDatabase } from './helpers/test-database';
 
-// Import electron path
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const electronPath: string = require('electron');
-
-let electronApp: ElectronApplication;
+let app: SharedApp | undefined;
 let window: Page;
 let prisma: PrismaClient;
 
 // Test database path for UI tests
 const TEST_DB_PATH = path.join(__dirname, 'accessions-ui-test.db');
-const TEST_DB_URL = `file:${TEST_DB_PATH}`;
 
 /**
- * Helper: Launch Electron app with test database
+ * Launch the app once for the whole file (see helpers/shared-app.ts). Every
+ * test here drives the Accessions page and reads the database; none needs a
+ * fresh main process. The one test that resizes the window puts it back.
  */
-async function launchElectronApp() {
-  const appRoot = path.join(__dirname, '../..');
-
-  // Build args for Electron
-  const args = [path.join(appRoot, '.webpack/main/index.js')];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
-    args.push('--no-sandbox');
-  }
-
-  // Launch Electron with test database URL
-  electronApp = await electron.launch({
-    executablePath: electronPath,
-    args,
-    cwd: appRoot,
-    env: {
-      ...process.env,
-      BLOOM_DATABASE_URL: TEST_DB_URL,
-      NODE_ENV: 'test',
-    } as Record<string, string>,
-  });
-
-  window = await getMainWindow(electronApp);
-
-  // Wait for window to be ready
-  await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
-  await waitForAppReady(window);
-}
-
-/**
- * Test setup: Create fresh database and launch app
- */
-test.beforeEach(async () => {
+test.beforeAll(async () => {
   // Create minimal ~/.bloom/.env to prevent Machine Config redirect
   createTestBloomConfig();
-
-  // Clean up any existing test database
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  resetTestDatabase(TEST_DB_PATH, 'migrations');
-
-  // Create Prisma client for direct database access
-  prisma = new PrismaClient({
-    datasources: {
-      db: {
-        url: TEST_DB_URL,
-      },
-    },
-  });
-
-  // Launch Electron app
-  await launchElectronApp();
+  app = await launchSharedApp({ dbPath: TEST_DB_PATH, template: 'migrations' });
+  ({ window, prisma } = app);
 });
 
 /**
- * Test cleanup: Close app and disconnect database
+ * Before each test: empty the database, clear the session, reload the page.
  */
-test.afterEach(async () => {
-  // Close Electron app and wait for process to fully terminate
-  await closeElectronApp(electronApp);
+test.beforeEach(async () => {
+  if (!app) throw new Error('The app failed to launch in beforeAll');
+  await resetSharedApp(app);
+});
 
-  // Disconnect Prisma
-  if (prisma) {
-    await prisma.$disconnect();
-  }
-
-  // Clean up test database
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  // Clean up test ~/.bloom/.env (restores original if there was one)
+/**
+ * After the file: close the app, delete the test database, and restore
+ * ~/.bloom/.env.
+ */
+test.afterAll(async () => {
+  await closeSharedApp(app);
+  app = undefined;
   cleanupTestBloomConfig();
 });
 
@@ -384,27 +327,42 @@ test.describe('Expand Accession Details', () => {
     // (469 px on the macOS CI runner), so only the height is checked.
     const SHORT_WIDTH_PX = 1024;
     const SHORT_HEIGHT_PX = 600;
-    const browserWindow = await electronApp.browserWindow(window);
-    await browserWindow.evaluate(
-      (w, [width, height]) => {
-        w.unmaximize();
-        w.setContentSize(width, height);
-      },
-      [SHORT_WIDTH_PX, SHORT_HEIGHT_PX]
-    );
-    await expect
-      .poll(() => window.evaluate(() => innerHeight))
-      .toBeLessThanOrEqual(SHORT_HEIGHT_PX);
+    const browserWindow = await app!.electronApp.browserWindow(window);
+    // The app is shared by every test in this file, so note the window's size
+    // now and put it back at the end, even if the test fails.
+    const original = await browserWindow.evaluate((w) => ({
+      bounds: w.getBounds(),
+      maximized: w.isMaximized(),
+    }));
+    try {
+      await browserWindow.evaluate(
+        (w, [width, height]) => {
+          w.unmaximize();
+          w.setContentSize(width, height);
+        },
+        [SHORT_WIDTH_PX, SHORT_HEIGHT_PX]
+      );
+      await expect
+        .poll(() => window.evaluate(() => innerHeight))
+        .toBeLessThanOrEqual(SHORT_HEIGHT_PX);
 
-    await window.click('text=Accessions');
-    const list = window.getByTestId('accession-files');
-    await expect(list).toBeVisible();
-    expect((await list.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(150);
+      await window.click('text=Accessions');
+      const list = window.getByTestId('accession-files');
+      await expect(list).toBeVisible();
+      expect((await list.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(
+        150
+      );
 
-    await list.getByText(accession.name).click();
-    await expect(window.locator('button:has-text("Edit")')).toBeVisible({
-      timeout: 3000,
-    });
+      await list.getByText(accession.name).click();
+      await expect(window.locator('button:has-text("Edit")')).toBeVisible({
+        timeout: 3000,
+      });
+    } finally {
+      await browserWindow.evaluate((w, { bounds, maximized }) => {
+        w.setBounds(bounds);
+        if (maximized) w.maximize();
+      }, original);
+    }
   });
 
   test('should show mapping count in expanded view', async () => {

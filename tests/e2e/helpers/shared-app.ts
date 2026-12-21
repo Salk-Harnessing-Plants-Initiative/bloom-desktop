@@ -49,6 +49,8 @@ export interface LaunchSharedAppOptions {
   dbPath: string;
   /** Which template database to copy (see test-database.ts). Default: `push`. */
   template?: TemplateKind;
+  /** Extra environment variables for the app, e.g. `{ GRAVISCAN_MOCK: 'true' }`. */
+  env?: Record<string, string>;
 }
 
 /**
@@ -58,6 +60,7 @@ export interface LaunchSharedAppOptions {
 export async function launchSharedApp({
   dbPath,
   template = 'push',
+  env = {},
 }: LaunchSharedAppOptions): Promise<SharedApp> {
   resetTestDatabase(dbPath, template);
   const dbUrl = `file:${dbPath}`;
@@ -77,6 +80,7 @@ export async function launchSharedApp({
       cwd: APP_ROOT,
       env: {
         ...process.env,
+        ...env,
         BLOOM_DATABASE_URL: dbUrl,
         NODE_ENV: 'test',
       } as Record<string, string>,
@@ -121,14 +125,25 @@ export async function emptyTestDatabase(prisma: PrismaClient): Promise<void> {
  * a cleared session, and a freshly loaded page. Call it from `beforeEach`.
  */
 export async function resetSharedApp(app: SharedApp): Promise<void> {
+  // A dialog handler a failed test left behind (window.once('dialog', ...))
+  // would otherwise answer the next test's dialog.
+  app.window.removeAllListeners('dialog');
   await emptyTestDatabase(app.prisma);
-  await app.window.evaluate(() =>
+  await resetSession(app.window);
+  await app.window.reload({ waitUntil: 'domcontentloaded' });
+  // Capture Scan saves its form to the session 300 ms after a change. A save
+  // the last test left pending can land after the first reset; the reload has
+  // dropped it now, and the home page doesn't read the session, so clear again.
+  await resetSession(app.window);
+  await waitForAppReady(app.window);
+}
+
+function resetSession(window: Page): Promise<void> {
+  return window.evaluate(() =>
     (
       window as unknown as { electron: { session: { reset(): Promise<void> } } }
     ).electron.session.reset()
   );
-  await app.window.reload({ waitUntil: 'domcontentloaded' });
-  await waitForAppReady(app.window);
 }
 
 /**
