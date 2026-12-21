@@ -13,6 +13,13 @@ permissions:
   contents: read # Read repository contents
   pull-requests: write # Write PR comments (for future coverage reports)
 
+# A new push to a PR cancels that PR's older, still-running run, so outdated
+# commits don't hold runners (macOS runners are limited per organization).
+# Pushes to main are never cancelled. Same block as on development.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # ==============================================================================
   # This workflow runs multiple jobs across different operating systems:
@@ -275,7 +282,19 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
+      # Reuse the executable built for the same Python sources. The key covers
+      # everything PyInstaller reads: python/ (including main.spec), the
+      # dependencies (pyproject.toml, uv.lock), the OS, CPU and Python version.
+      # Bump the v1 prefix to force a rebuild.
+      - name: Restore Python executable from cache
+        id: python-exe-cache
+        uses: actions/cache@v4
+        with:
+          path: dist/
+          key: python-exe-v1-${{ runner.os }}-${{ runner.arch }}-py3.12-${{ hashFiles('python/**', 'pyproject.toml', 'uv.lock') }}
+
       - name: Setup uv
+        if: steps.python-exe-cache.outputs.cache-hit != 'true'
         uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
@@ -283,6 +302,7 @@ jobs:
           python-version: '3.12'
 
       - name: Build Python executable
+        if: steps.python-exe-cache.outputs.cache-hit != 'true'
         run: |
           uv sync --extra dev --frozen
           uv run pyinstaller python/main.spec
@@ -293,6 +313,8 @@ jobs:
           name: python-executable-${{ runner.os }}
           path: dist/
           retention-days: 1
+          # Fail here, not in every job that downloads it, if dist/ is empty.
+          if-no-files-found: error
 
   # Integration tests
   test-integration:
@@ -497,8 +519,9 @@ jobs:
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-      - name: Install Playwright browsers
-        run: npx playwright install --with-deps
+      # No "npx playwright install": the tests drive Electron, which brings its
+      # own Chromium, so Playwright's browsers were never used (development
+      # doesn't install them either).
 
       - name: Generate Prisma Client
         run: npx prisma generate
@@ -513,8 +536,8 @@ jobs:
         run: |
           xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" npm run start &
           echo $! > electron-forge.pid
-          # Wait for webpack build to complete
-          sleep 45
+          # Wait for the webpack build: returns as soon as it is ready
+          node scripts/wait-for-dev-server.js 180
 
       - name: Start Electron Forge dev server in background (macOS/Windows)
         if: runner.os != 'Linux'
@@ -522,8 +545,8 @@ jobs:
         run: |
           npm run start &
           echo $! > electron-forge.pid
-          # Wait for webpack build to complete
-          sleep 30
+          # Wait for the webpack build: returns as soon as it is ready
+          node scripts/wait-for-dev-server.js 180
 
       - name: Run Playwright E2E tests (Linux with Xvfb)
         if: runner.os == 'Linux'
