@@ -8,7 +8,7 @@
  */
 
 import { ipcMain, app, BrowserWindow, shell } from 'electron';
-import { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 import * as path from 'path';
 import * as fs from 'fs';
 import { execSync } from 'child_process';
