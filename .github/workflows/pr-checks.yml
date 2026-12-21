@@ -459,16 +459,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: false
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: false
-          docker-images: true
-          swap-storage: true
+      - name: Show free disk space
+        # Runners now start with ~87 GB free on /, so the old cleanup step
+        # (jlumbroso/free-disk-space, 1.5-2.5 min a job) is no longer needed.
+        # Logged so an out-of-space failure is easy to spot.
+        run: df -h /
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -544,17 +539,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Free disk space (Linux)
+      - name: Show free disk space (Linux)
         if: runner.os == 'Linux'
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: false
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: false
-          docker-images: true
-          swap-storage: true
+        # Runners now start with ~87 GB free on /, so the old cleanup step
+        # (jlumbroso/free-disk-space, 1.5-2.5 min a job) is no longer needed.
+        # Logged so an out-of-space failure is easy to spot.
+        run: df -h /
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
