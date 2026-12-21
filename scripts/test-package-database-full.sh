@@ -28,10 +28,21 @@ TIMEOUT=30  # seconds
 LOG_FILE="/tmp/bloom-package-test.log"
 PLATFORM=$(uname -s)
 
+# Never touch a real database. Everything this test creates lives in a new,
+# empty directory: the app gets its own test database through
+# BLOOM_DATABASE_URL (it reads that before its default ~/.bloom/data/bloom.db),
+# and HOME points there too, so the app doesn't read a real ~/.bloom/.env.
+# The directory is new, so there is nothing to delete first.
+REAL_HOME="$HOME"
+TMP_ROOT="${TMPDIR:-/tmp}"
+TEST_DIR="$(mktemp -d "${TMP_ROOT%/}/bloom-package-test.XXXXXX")"
+DB_PATH="$TEST_DIR/bloom-package-test.db"
+export BLOOM_DATABASE_URL="file:$DB_PATH"
+export HOME="$TEST_DIR"
+
 # Platform-specific app path
 if [ "$PLATFORM" = "Darwin" ]; then
   APP_PATH="out/Bloom Desktop-darwin-arm64/Bloom Desktop.app/Contents/MacOS/Bloom Desktop"
-  DB_PATH="$HOME/.bloom/data/bloom.db"
 elif [ "$PLATFORM" = "Linux" ]; then
   # forge.config.ts sets executableName to the app name ("Bloom Desktop" for
   # the full app); older docs give bloom-desktop. Use whichever exists.
@@ -39,7 +50,6 @@ elif [ "$PLATFORM" = "Linux" ]; then
   if [ ! -f "$APP_PATH" ] && [ -f "out/Bloom Desktop-linux-x64/bloom-desktop" ]; then
     APP_PATH="out/Bloom Desktop-linux-x64/bloom-desktop"
   fi
-  DB_PATH="$HOME/.bloom/data/bloom.db"
 else
   echo "[ERROR] Unsupported platform: $PLATFORM"
   exit 1
@@ -67,7 +77,6 @@ echo ""
 
 # Clean up any previous test artifacts
 rm -f "$LOG_FILE"
-rm -rf "$DB_PATH"
 
 # =========================================
 # Step 1: Apply schema externally (BEFORE app launch)
@@ -233,7 +242,7 @@ if [ "$INITIALIZED" != true ]; then
   fi
   if [ "$PLATFORM" = "Darwin" ]; then
     # A crash leaves a report here; show the start of the newest one.
-    REPORT=$(ls -t "$HOME/Library/Logs/DiagnosticReports/"*Bloom* 2>/dev/null | head -1 || true)
+    REPORT=$(ls -t "$REAL_HOME/Library/Logs/DiagnosticReports/"*Bloom* 2>/dev/null | head -1 || true)
     if [ -n "$REPORT" ]; then
       echo "Crash report: $REPORT"
       echo "------------------------"
@@ -309,6 +318,15 @@ if grep -q "\[Database\] State: current" "$LOG_FILE"; then
   echo "  [PASS] Database state detected as 'current'"
 else
   echo "  [INFO] Database state log not found (may be OK if using different log format)"
+fi
+
+# The app must have opened this test's database, not a default one.
+if grep "\[Database\] Using BLOOM_DATABASE_URL" "$LOG_FILE" | grep -qF "$(basename "$DB_PATH")"; then
+  echo "  [PASS] App opened the test database"
+else
+  echo "[FAIL] The app didn't report opening the test database ($DB_PATH)"
+  grep "\[Database\]" "$LOG_FILE" | head -5 || true
+  exit 1
 fi
 
 echo ""
