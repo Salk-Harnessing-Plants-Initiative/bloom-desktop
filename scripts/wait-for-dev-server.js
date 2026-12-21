@@ -20,9 +20,9 @@ const http = require('http');
 const path = require('path');
 
 const MAIN_BUNDLE = path.join(process.cwd(), '.webpack', 'main', 'index.js');
-// Electron Forge's webpack plugin serves the renderer on port 3000 by default
-// (forge.config.ts sets no port); the window entry point is `main_window`.
-const RENDERER_URL = 'http://localhost:3000/main_window/index.html';
+// The renderer dev server's port: must match `port` in forge.config.ts's
+// WebpackPlugin config (3456 on this branch). The window entry is `main_window`.
+const RENDERER_URL = 'http://localhost:3456/main_window/index.html';
 const POLL_INTERVAL_MS = 1000;
 const REQUEST_TIMEOUT_MS = 60000;
 const DEFAULT_TIMEOUT_S = 180;
@@ -32,9 +32,10 @@ const startedAt = Date.now();
 const deadline = startedAt + timeoutS * 1000;
 
 /**
- * Resolve to the HTTP status of RENDERER_URL, or 0 if it can't be reached. A
- * request never waits past the overall deadline, so the timeout given on the
- * command line is the most this script waits.
+ * Resolve to what RENDERER_URL answered: an HTTP status, or the error code
+ * (e.g. ECONNREFUSED) if it couldn't be reached. A request never waits past
+ * the overall deadline, so the timeout given on the command line is the most
+ * this script waits.
  */
 function rendererStatus() {
   const timeout = Math.max(
@@ -46,8 +47,10 @@ function rendererStatus() {
       res.resume();
       resolve(res.statusCode || 0);
     });
-    req.on('timeout', () => req.destroy());
-    req.on('error', () => resolve(0));
+    req.on('timeout', () => req.destroy(new Error('ETIMEDOUT')));
+    req.on('error', (error) =>
+      resolve(error.code || error.message || 'unreachable')
+    );
   });
 }
 
@@ -63,7 +66,7 @@ async function main() {
     }
 
     const state = mainBuilt
-      ? `main bundle built; renderer answered ${status || 'nothing'}`
+      ? `main bundle built; ${RENDERER_URL} answered ${status}`
       : 'waiting for the main bundle';
     if (state !== lastState) {
       console.log(`… ${state}`);
@@ -80,4 +83,7 @@ async function main() {
   }
 }
 
-main();
+main().catch((error) => {
+  console.error(`✗ ${error instanceof Error ? error.message : error}`);
+  process.exit(1);
+});

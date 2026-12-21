@@ -582,11 +582,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      # build:native compiles the Linux-only libusb filter shim.
-      - name: Install system dependencies for the native build
+      # npm run package builds both native parts on Linux:
+      # - build:native compiles the libusb filter shim (libusb-1.0-0-dev,
+      #   pkg-config);
+      # - build:python installs the graviscan-linux extra, whose python-sane
+      #   compiles against SANE's headers (libsane-dev).
+      - name: Install system dependencies for the native and Python builds
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libusb-1.0-0-dev pkg-config
+          sudo apt-get install -y build-essential libusb-1.0-0-dev pkg-config libsane-dev
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
