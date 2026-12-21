@@ -63,30 +63,39 @@ export async function launchSharedApp({
   const dbUrl = `file:${dbPath}`;
 
   const prisma = new PrismaClient({ datasources: { db: { url: dbUrl } } });
-  await prisma.$connect();
+  let electronApp: ElectronApplication | undefined;
+  try {
+    await prisma.$connect();
 
-  const args = [path.join(APP_ROOT, '.webpack/main/index.js')];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
-    args.push('--no-sandbox');
+    const args = [path.join(APP_ROOT, '.webpack/main/index.js')];
+    if (process.platform === 'linux' && process.env.CI === 'true') {
+      args.push('--no-sandbox');
+    }
+    electronApp = await electron.launch({
+      executablePath: electronPath,
+      args,
+      cwd: APP_ROOT,
+      env: {
+        ...process.env,
+        BLOOM_DATABASE_URL: dbUrl,
+        NODE_ENV: 'test',
+      } as Record<string, string>,
+    });
+
+    const window = await getMainWindow(electronApp);
+    await window.waitForLoadState('domcontentloaded', {
+      timeout: LOAD_TIMEOUT_MS,
+    });
+    await waitForAppReady(window);
+
+    return { electronApp, window, prisma, dbPath };
+  } catch (error) {
+    // The caller gets no SharedApp to close, so close what was started here
+    // (the app and its child processes) before passing the error on.
+    await closeElectronApp(electronApp);
+    await prisma.$disconnect();
+    throw error;
   }
-  const electronApp = await electron.launch({
-    executablePath: electronPath,
-    args,
-    cwd: APP_ROOT,
-    env: {
-      ...process.env,
-      BLOOM_DATABASE_URL: dbUrl,
-      NODE_ENV: 'test',
-    } as Record<string, string>,
-  });
-
-  const window = await getMainWindow(electronApp);
-  await window.waitForLoadState('domcontentloaded', {
-    timeout: LOAD_TIMEOUT_MS,
-  });
-  await waitForAppReady(window);
-
-  return { electronApp, window, prisma, dbPath };
 }
 
 /**
@@ -131,9 +140,12 @@ export async function closeSharedApp(
   app: SharedApp | undefined
 ): Promise<void> {
   if (!app) return;
-  await app.prisma.$disconnect();
-  await closeElectronApp(app.electronApp);
-  for (const suffix of ['', '-journal', '-wal', '-shm']) {
-    fs.rmSync(app.dbPath + suffix, { force: true });
+  try {
+    await app.prisma.$disconnect();
+  } finally {
+    await closeElectronApp(app.electronApp);
+    for (const suffix of ['', '-journal', '-wal', '-shm']) {
+      fs.rmSync(app.dbPath + suffix, { force: true });
+    }
   }
 }
