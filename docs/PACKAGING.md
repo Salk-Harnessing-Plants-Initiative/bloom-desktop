@@ -118,7 +118,7 @@ The fix requires **three coordinated changes**:
 ┌─────────────────────────────────────────────────────────────┐
 │  Production (Packaged)                                       │
 │  ┌────────────────┐                                         │
-│  │  database.ts   │  loadPrismaClient()                     │
+│  │  prisma-module │  loadPrismaModule()                     │
 │  │                │  ↓                                       │
 │  │  Dynamic       │  Check: Resources/.prisma/client/       │
 │  │  require()     │  ✅ Found! Load from here               │
@@ -133,20 +133,23 @@ The fix requires **three coordinated changes**:
 
 ### 1. Dynamic Prisma Client Loading + Module Resolution
 
-**File**: `src/main/database.ts`
+**File**: `src/main/prisma-module.ts`
 
-The `loadPrismaClient()` function detects the environment and loads Prisma from the correct location. In production, it also sets up the necessary `node_modules` symlink structure for Prisma's internal `require()` calls to work:
+`loadPrismaModule()` returns the whole `@prisma/client` module (`PrismaClient`, and the `Prisma` namespace with helpers such as `Prisma.sql`). It loads the module on first use and reuses it after that. `database.ts` gets `PrismaClient` from it, and any other main-process code that needs a Prisma value at run time gets it from there too (see [Importing Prisma in main-process code](#importing-prisma-in-main-process-code)).
+
+The loading itself happens in `findPrismaModule()`, which detects the environment and loads Prisma from the correct location. In production, it also sets up the necessary `node_modules` symlink structure for Prisma's internal `require()` calls to work:
 
 ```typescript
 import { createRequire } from 'module';
 
-function loadPrismaClient(): typeof PrismaClientType {
+export type PrismaModule = typeof import('@prisma/client');
+
+function findPrismaModule(): PrismaModule {
   const isDev = process.env.NODE_ENV === 'development';
 
   if (isDev) {
     // Development: normal import from node_modules
-    const { PrismaClient } = require('@prisma/client');
-    return PrismaClient;
+    return require('@prisma/client');
   } else {
     // Production: load from Resources directory (outside asar)
     const resourcesPath = process.resourcesPath;
@@ -196,8 +199,7 @@ function loadPrismaClient(): typeof PrismaClientType {
 
     // Use createRequire to bypass webpack's bundled require
     const nodeRequire = createRequire(prismaPath);
-    const { PrismaClient } = nodeRequire(prismaPath);
-    return PrismaClient;
+    return nodeRequire(prismaPath);
   }
 }
 ```
@@ -205,6 +207,7 @@ function loadPrismaClient(): typeof PrismaClientType {
 **Key Design Decisions**:
 
 - **Type-only import**: `import type { PrismaClient }` ensures TypeScript has types but webpack doesn't bundle the module
+- **One loaded module**: the client and helpers such as `Prisma.sql` come from the same loaded module, so they share one Prisma runtime. Prisma recognises a nested `sql` fragment with `instanceof`, so a fragment built by a different copy of the runtime would be sent as a plain value
 - **Dynamic require with createRequire**: `createRequire(prismaPath)` bypasses webpack's bundled require to load from absolute paths
 - **Runtime symlink creation**: Creates `node_modules/@prisma/client` symlink so Prisma's internal `require('@prisma/client/...')` calls resolve correctly
 - **Node.js module resolution**: When Prisma's index.js requires `@prisma/client/runtime/library.js`, Node searches for `node_modules` directories and finds our symlink
@@ -228,6 +231,24 @@ With symlink:
   → Resolves to Resources/client/runtime/library.js
   → ✅ Success!
 ```
+
+### Importing Prisma in main-process code
+
+Main-process code imports `@prisma/client` **only with `import type`**. Anything it uses at run time — `PrismaClient`, or helpers such as `Prisma.sql` and `Prisma.empty` — comes from `loadPrismaModule()`, called when it is needed:
+
+```typescript
+import type { Prisma, PrismaClient } from '@prisma/client';
+import { loadPrismaModule } from './prisma-module';
+
+async function query(db: PrismaClient, id?: string) {
+  const { sql, empty } = loadPrismaModule().Prisma;
+  return db.$queryRaw`SELECT ... ${id ? sql`WHERE id = ${id}` : empty}`;
+}
+```
+
+**Why**: webpack keeps `@prisma/client` external, so a plain `import { Prisma } from '@prisma/client'` becomes a `require('@prisma/client')` that runs as soon as the main bundle loads. In the packaged app Prisma is outside `app.asar` and can only be found through `loadPrismaModule()`, so that early `require` fails with `Cannot find module '.prisma/client/default'` and the app stops at an error dialog instead of opening. The dev build and unit tests load Prisma normally, so only the packaged app shows the problem.
+
+**Enforced by ESLint**: `.eslintrc.json` restricts `@prisma/client`, `@prisma/client/*` and `.prisma/client` (and its subpaths) to type-only imports in `src/main`, `src/types` and `src/utils`, which the main bundle pulls in. `src/main/prisma-module.ts` is the one exception.
 
 ### 2. Webpack Configuration
 
@@ -376,7 +397,7 @@ ELECTRON_ENABLE_LOGGING=1 "./out/Bloom Desktop-darwin-arm64/Bloom Desktop.app/Co
 
 ### Console Logging
 
-The `loadPrismaClient()` function logs helpful debugging information:
+The `findPrismaModule()` function in `src/main/prisma-module.ts` logs helpful debugging information:
 
 **Development mode**:
 
@@ -599,7 +620,7 @@ When upgrading Prisma to a new version:
      - Module resolution behavior
 
 4. **Update fallback paths if needed**:
-   - If Prisma changes its directory structure, update `possiblePaths` in `loadPrismaClient()`
+   - If Prisma changes its directory structure, update `possiblePaths` in `findPrismaModule()` (`src/main/prisma-module.ts`)
 
 ### When Updating Electron Forge
 

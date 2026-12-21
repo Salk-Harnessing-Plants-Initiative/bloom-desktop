@@ -7,8 +7,8 @@
  * experiment's scans or images: an experiment can hold tens of thousands.
  */
 
-import { Prisma } from '@prisma/client';
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
+import { loadPrismaModule } from './prisma-module';
 import {
   BROWSE_WAVES_PAGE_SIZE,
   EXPERIMENT_IMAGES_PAGE_SIZE,
@@ -70,6 +70,7 @@ async function sessionWaves(
   db: Db,
   experimentId?: string
 ): Promise<Map<string, number>> {
+  const { sql, empty } = loadPrismaModule().Prisma;
   const rows = await db.$queryRaw<
     Array<{ id: string; wave: number | bigint | null }>
   >`
@@ -78,7 +79,7 @@ async function sessionWaves(
         WHERE g.session_id = s.id AND g.deleted = 0
         LIMIT 1) AS wave
     FROM GraviScanSession s
-    ${experimentId ? Prisma.sql`WHERE s.experiment_id = ${experimentId}` : Prisma.empty}
+    ${experimentId ? sql`WHERE s.experiment_id = ${experimentId}` : empty}
   `;
   const waves = new Map<string, number>();
   for (const row of rows) {
@@ -364,14 +365,15 @@ export async function listExperimentImages(
   db: Db,
   query: ExperimentImagesQuery
 ): Promise<ExperimentImagesResult> {
-  const where = Prisma.sql`
+  const { sql, empty } = loadPrismaModule().Prisma;
+  const where = sql`
     g.experiment_id = ${query.experimentId}
     AND g.deleted = 0
-    ${query.scannerId ? Prisma.sql`AND g.scanner_id = ${query.scannerId}` : Prisma.empty}
+    ${query.scannerId ? sql`AND g.scanner_id = ${query.scannerId}` : empty}
     ${
       query.waveNumber !== undefined && query.waveNumber !== null
-        ? Prisma.sql`AND g.wave_number = ${query.waveNumber}`
-        : Prisma.empty
+        ? sql`AND g.wave_number = ${query.waveNumber}`
+        : empty
     }
   `;
 

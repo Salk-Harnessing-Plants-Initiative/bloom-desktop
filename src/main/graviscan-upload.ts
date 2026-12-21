@@ -8,7 +8,7 @@
  * 4. Updates local SQLite status to "uploaded"
  */
 
-import { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 import { createClient } from '@supabase/supabase-js';
 import { SupabaseStore, SupabaseUploader } from '@salk-hpi/bloom-js';
 import type { GraviImageMetadata } from '@salk-hpi/bloom-js';
