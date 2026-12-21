@@ -42,14 +42,23 @@ interface WorkflowFile {
   jobs: Record<string, WorkflowJob | undefined>;
 }
 
+// test-make (macOS) moved to macos-checks.yml, which runs on demand.
 const EXPECTED_TIMEOUTS: Record<string, number> = {
   'build-python': 10,
   'test-integration': 15,
   'test-e2e-dev': 90,
-  'test-make': 20,
   'test-make-windows': 30,
   'test-make-linux': 20,
 };
+
+const MACOS_WORKFLOW_PATH = path.join(
+  __dirname,
+  '..',
+  '..',
+  '.github',
+  'workflows',
+  'macos-checks.yml'
+);
 
 function loadWorkflow(): WorkflowFile {
   return load(fs.readFileSync(WORKFLOW_PATH, 'utf8')) as WorkflowFile;
@@ -312,6 +321,107 @@ describe('pr-checks.yml Playwright browsers', () => {
       for (const step of job.steps ?? []) {
         expect(step.run ?? '', `job ${name}`).not.toMatch(/playwright install/);
       }
+    }
+  });
+});
+
+/** Every OS a job runs on: its matrix `os` list, or its `runs-on`. */
+function jobOses(job: WorkflowJob | undefined): string[] {
+  const matrixOs = job?.strategy?.matrix?.os;
+  if (Array.isArray(matrixOs)) return matrixOs.map(String);
+  return job?.['runs-on'] ? [job['runs-on']] : [];
+}
+
+describe('pr-checks.yml without macOS', () => {
+  // No scanning station runs macOS, and the organization's few macOS runners
+  // held up every PR; macos-checks.yml runs the macOS jobs on demand.
+  it('runs no job on macOS', () => {
+    const workflow = loadWorkflow();
+    const onMac = Object.entries(workflow.jobs)
+      .filter(([, job]) => jobOses(job).some((os) => /macos/i.test(os)))
+      .map(([name]) => name);
+
+    expect(onMac).toEqual([]);
+  });
+
+  it('lists in all-checks-passed only jobs that exist', () => {
+    const workflow = loadWorkflow();
+    const needs = workflow.jobs['all-checks-passed']?.needs ?? [];
+    const missing = (Array.isArray(needs) ? needs : [needs]).filter(
+      (name) => !(name in workflow.jobs)
+    );
+
+    expect(missing).toEqual([]);
+  });
+});
+
+describe('macos-checks.yml', () => {
+  const macWorkflow = () =>
+    load(fs.readFileSync(MACOS_WORKFLOW_PATH, 'utf8')) as {
+      on: Record<string, unknown>;
+      jobs: Record<string, WorkflowJob>;
+    };
+
+  it('runs only when started by hand', () => {
+    expect(Object.keys(macWorkflow().on)).toEqual(['workflow_dispatch']);
+  });
+
+  it('runs every job on macOS', () => {
+    for (const [name, job] of Object.entries(macWorkflow().jobs)) {
+      expect(jobOses(job), `job ${name}`).toEqual(['macos-latest']);
+    }
+  });
+});
+
+describe('pr-checks.yml build-python cache', () => {
+  const steps = () => loadWorkflow().jobs['build-python']?.steps ?? [];
+
+  it('keys the cache on the Python sources, dependencies and this workflow', () => {
+    const cacheStep = steps().find((step) => step.id === 'python-exe-cache') as
+      | { uses?: string; with?: { path?: string; key?: string } }
+      | undefined;
+
+    expect(cacheStep?.uses).toMatch(/^actions\/cache@/);
+    expect(cacheStep?.with?.path).toBe('dist/');
+    for (const input of [
+      "'python/**'",
+      "'pyproject.toml'",
+      "'uv.lock'",
+      "'.github/workflows/pr-checks.yml'",
+      'runner.os',
+      'runner.arch',
+    ]) {
+      expect(cacheStep?.with?.key).toContain(input);
+    }
+  });
+
+  it('skips uv and PyInstaller on a cache hit', () => {
+    for (const name of ['Setup uv', 'Build Python executable']) {
+      const step = steps().find((s) => s.name === name);
+      expect(step?.if, name).toBe(
+        "steps.python-exe-cache.outputs.cache-hit != 'true'"
+      );
+    }
+  });
+
+  it('fails the upload if dist/ is empty', () => {
+    const upload = steps().find((s) => s.name === 'Upload Python executable');
+
+    expect(upload?.with?.['if-no-files-found']).toBe('error');
+  });
+});
+
+describe('pr-checks.yml E2E dev server start', () => {
+  it('waits for the dev server instead of sleeping', () => {
+    const job = loadWorkflow().jobs['test-e2e-dev'];
+    const startSteps = (job?.steps ?? []).filter((step) =>
+      step.run?.includes('npm run start')
+    );
+
+    expect(startSteps.length).toBeGreaterThan(0);
+    for (const step of startSteps) {
+      expect(step.run).toContain('node scripts/wait-for-dev-server.js');
+      expect(step.run).not.toMatch(/\bsleep \d+/);
     }
   });
 });
