@@ -10,33 +10,30 @@
  * 1. `npm run build:python && npx electron-forge package` (or an
  *    equivalent build producing `.webpack/main/index.js`)
  * 2. `npx playwright test tests/e2e/graviscan-browse-metadata.e2e.ts`
+ *
+ * The app is launched once for the file, in GraviScan mode with mock
+ * scanners; every table is emptied and the page reloaded before each test
+ * (see helpers/shared-app.ts).
  */
 
-import {
-  test,
-  expect,
-  _electron as electron,
-  ElectronApplication,
-  Page,
-} from '@playwright/test';
+import { test, expect, ElectronApplication, Page } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
-import { closeElectronApp } from './helpers/electron-cleanup';
-import { waitForAppReady } from './helpers/app-ready';
-import { getMainWindow } from './helpers/main-window';
-import { resetTestDatabase } from './helpers/test-database';
+import {
+  closeSharedApp,
+  launchSharedApp,
+  resetSharedApp,
+  SharedApp,
+} from './helpers/shared-app';
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const electronPath: string = require('electron');
-
+let app: SharedApp | undefined;
 let electronApp: ElectronApplication;
 let window: Page;
 let prisma: PrismaClient;
 
 const TEST_DB_PATH = path.join(__dirname, 'graviscan-browse-metadata-test.db');
-const TEST_DB_URL = `file:${TEST_DB_PATH}`;
 
 const BLOOM_DIR = path.join(os.homedir(), '.bloom');
 const ENV_PATH = path.join(BLOOM_DIR, '.env');
@@ -73,49 +70,38 @@ function cleanupGraviScanTestConfig(): void {
   }
 }
 
-async function launchElectronApp() {
-  const appRoot = path.join(__dirname, '../..');
-  const args = [path.join(appRoot, '.webpack/main/index.js')];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
-    args.push('--no-sandbox');
-  }
-
-  electronApp = await electron.launch({
-    executablePath: electronPath,
-    args,
-    cwd: appRoot,
-    env: {
-      ...process.env,
-      BLOOM_DATABASE_URL: TEST_DB_URL,
-      GRAVISCAN_MOCK: 'true',
-      NODE_ENV: 'test',
-    } as Record<string, string>,
-  });
-
-  window = await getMainWindow(electronApp);
-
-  await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
-  await waitForAppReady(window);
-}
-
-test.beforeEach(async () => {
+/**
+ * Launch the app once for the whole file, in GraviScan mock mode. No test starts a scanner
+ * subprocess or leaves main-process GraviScan state behind (the Box backup
+ * in the last test returns early and clears its in-progress flag), so an
+ * emptied database and a reloaded page put the app back to a fresh launch.
+ * ~/.bloom/.env is written once, before the launch.
+ */
+test.beforeAll(async () => {
   createGraviScanTestConfig();
 
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-  resetTestDatabase(TEST_DB_PATH);
-
-  prisma = new PrismaClient({ datasources: { db: { url: TEST_DB_URL } } });
-  await launchElectronApp();
+  app = await launchSharedApp({
+    dbPath: TEST_DB_PATH,
+    env: { GRAVISCAN_MOCK: 'true' },
+  });
+  ({ electronApp, window, prisma } = app);
 });
 
-test.afterEach(async () => {
-  await prisma.$disconnect();
-  await closeElectronApp(electronApp);
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
+/**
+ * Before each test: empty the database, clear the session, reload the page.
+ */
+test.beforeEach(async () => {
+  if (!app) throw new Error('The app failed to launch in beforeAll');
+  await resetSharedApp(app);
+});
+
+/**
+ * After the file: close the app, delete the test database, and restore
+ * ~/.bloom/.env.
+ */
+test.afterAll(async () => {
+  await closeSharedApp(app);
+  app = undefined;
   cleanupGraviScanTestConfig();
 });
 

@@ -13,72 +13,40 @@
  *
  * **Database Isolation:**
  * - Test database: tests/e2e/scan-preview-test.db
- * - Created fresh for each test
+ * - The app is launched once for the file; every table is emptied before
+ *   each test (see helpers/shared-app.ts)
  *
  * Related: openspec/changes/add-browse-scans/
  */
 
-import {
-  test,
-  expect,
-  _electron as electron,
-  ElectronApplication,
-  Page,
-} from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
 import * as path from 'path';
 import * as fs from 'fs';
-import { closeElectronApp } from './helpers/electron-cleanup';
-import { waitForAppReady } from './helpers/app-ready';
-import { getMainWindow } from './helpers/main-window';
 import {
   createTestBloomConfig,
   cleanupTestBloomConfig,
 } from './helpers/bloom-config';
-import { resetTestDatabase } from './helpers/test-database';
+import {
+  closeSharedApp,
+  launchSharedApp,
+  resetSharedApp,
+  SharedApp,
+} from './helpers/shared-app';
 
-// Import electron path
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const electronPath: string = require('electron');
-
-let electronApp: ElectronApplication;
+let app: SharedApp | undefined;
 let window: Page;
 let prisma: PrismaClient;
 
 // Test database path
 const TEST_DB_PATH = path.join(__dirname, 'scan-preview-test.db');
-const TEST_DB_URL = `file:${TEST_DB_PATH}`;
 
-/**
- * Helper: Launch Electron app with test database
- */
-async function launchElectronApp() {
-  const appRoot = path.join(__dirname, '../..');
-
-  // Build args for Electron
-  const args = [path.join(appRoot, '.webpack/main/index.js')];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
-    args.push('--no-sandbox');
-  }
-
-  // Launch Electron with test database URL
-  electronApp = await electron.launch({
-    executablePath: electronPath,
-    args,
-    cwd: appRoot,
-    env: {
-      ...process.env,
-      BLOOM_DATABASE_URL: TEST_DB_URL,
-      NODE_ENV: 'test',
-    } as Record<string, string>,
-  });
-
-  window = await getMainWindow(electronApp);
-
-  // Wait for window to be ready
-  await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
-  await waitForAppReady(window);
-}
+// The configured scans directory for every test in this file: the fixtures
+// directory, so the image-loading test's real fixture image is inside the
+// containment boundary the bloom-scan:// protocol handler (#93) enforces.
+// The other tests use non-existent fake image paths and never assert a real
+// image load, so the scans directory's value doesn't affect them.
+const TEST_SCANS_DIR = path.join(__dirname, '../fixtures');
 
 /**
  * Helper: Create test scan with related data
@@ -155,53 +123,33 @@ async function createTestScan(
 }
 
 /**
- * Test setup: Create fresh database and launch app
+ * Launch the app once for the whole file (see helpers/shared-app.ts). Every
+ * test seeds scans in the database and drives the UI; none writes files,
+ * changes main-process state that a page reload doesn't clear, or needs a
+ * fresh main process. ~/.bloom/.env is written once, before the launch.
  */
-test.beforeEach(async () => {
+test.beforeAll(async () => {
   // Create minimal ~/.bloom/.env to prevent Machine Config redirect
-  createTestBloomConfig();
-
-  // Clean up any existing test database
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  // Create Prisma client for direct database access
-  resetTestDatabase(TEST_DB_PATH);
-
-  prisma = new PrismaClient({
-    datasources: {
-      db: {
-        url: TEST_DB_URL,
-      },
-    },
-  });
-
-  // Connect to database
-  await prisma.$connect();
-
-  // Launch Electron app
-  await launchElectronApp();
+  createTestBloomConfig(TEST_SCANS_DIR);
+  app = await launchSharedApp({ dbPath: TEST_DB_PATH });
+  ({ window, prisma } = app);
 });
 
 /**
- * Test teardown: Close app and clean up database
+ * Before each test: empty the database, clear the session, reload the page.
  */
-test.afterEach(async () => {
-  // Disconnect from database
-  if (prisma) {
-    await prisma.$disconnect();
-  }
+test.beforeEach(async () => {
+  if (!app) throw new Error('The app failed to launch in beforeAll');
+  await resetSharedApp(app);
+});
 
-  // Close Electron app and wait for process to fully terminate
-  await closeElectronApp(electronApp);
-
-  // Clean up test database
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  // Clean up test ~/.bloom/.env (restores original if there was one)
+/**
+ * After the file: close the app, delete the test database, and restore
+ * ~/.bloom/.env.
+ */
+test.afterAll(async () => {
+  await closeSharedApp(app);
+  app = undefined;
   cleanupTestBloomConfig();
 });
 
@@ -729,14 +677,9 @@ test.describe('ScanPreview Image Loading', () => {
     const fixturesDir = path.join(__dirname, '../fixtures/sample_scan');
     const testImagePath = path.join(fixturesDir, '1.png');
 
-    // Point the configured scans_dir at the fixtures directory for this
-    // test only, so this test's absolute fixture path is genuinely inside
-    // the containment boundary the #93 protocol handler enforces (it's
-    // read fresh per-request, so overriding it here mid-suite still takes
-    // effect). Other tests in this file use non-existent fake image paths
-    // and never assert a real image load, so they're unaffected by
-    // scans_dir's value and don't need this override.
-    createTestBloomConfig(path.join(__dirname, '../fixtures'));
+    // The configured scans_dir is the fixtures directory (TEST_SCANS_DIR,
+    // written in beforeAll), so this test's absolute fixture path is inside
+    // the containment boundary the #93 protocol handler enforces.
 
     // Verify fixture exists
     if (!fs.existsSync(testImagePath)) {

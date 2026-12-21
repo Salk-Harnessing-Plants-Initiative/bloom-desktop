@@ -11,113 +11,60 @@
  * Related: Issue #74, openspec/changes/add-plant-barcode-validation/
  */
 
-import {
-  test,
-  expect,
-  _electron as electron,
-  ElectronApplication,
-  Page,
-} from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
 import * as path from 'path';
-import * as fs from 'fs';
-import { closeElectronApp } from './helpers/electron-cleanup';
-import { waitForAppReady } from './helpers/app-ready';
-import { getMainWindow } from './helpers/main-window';
 import {
   createTestBloomConfig,
   cleanupTestBloomConfig,
 } from './helpers/bloom-config';
+import {
+  closeSharedApp,
+  launchSharedApp,
+  resetSharedApp,
+  SharedApp,
+} from './helpers/shared-app';
 import type { ElectronAPI } from '../../src/types/electron';
-import { resetTestDatabase } from './helpers/test-database';
-
-// Import electron path
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const electronPath: string = require('electron');
 
 // Type definition for window object with electron API
 interface WindowWithElectron extends Window {
   electron: ElectronAPI;
 }
 
-let electronApp: ElectronApplication;
+let app: SharedApp | undefined;
 let window: Page;
 let prisma: PrismaClient;
 
 // Test database path
 const TEST_DB_PATH = path.join(__dirname, 'plant-barcode-test.db');
-const TEST_DB_URL = `file:${TEST_DB_PATH}`;
 
 /**
- * Helper: Launch Electron app with test database
+ * Launch the app once for the whole file (see helpers/shared-app.ts). Every
+ * test seeds its own rows and works through IPC or the Capture Scan form; none
+ * starts a scan or needs a fresh main process.
  */
-async function launchElectronApp() {
-  const appRoot = path.join(__dirname, '../..');
-
-  const args = [path.join(appRoot, '.webpack/main/index.js')];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
-    args.push('--no-sandbox');
-  }
-
-  electronApp = await electron.launch({
-    executablePath: electronPath,
-    args,
-    cwd: appRoot,
-    env: {
-      ...process.env,
-      BLOOM_DATABASE_URL: TEST_DB_URL,
-      NODE_ENV: 'test',
-    } as Record<string, string>,
-  });
-
-  window = await getMainWindow(electronApp);
-
-  await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
-  await waitForAppReady(window);
-}
-
-/**
- * Test setup: Create fresh database and launch app
- */
-test.beforeEach(async () => {
+test.beforeAll(async () => {
   // Create minimal ~/.bloom/.env to prevent Machine Config redirect
   createTestBloomConfig();
-
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  resetTestDatabase(TEST_DB_PATH);
-
-  prisma = new PrismaClient({
-    datasources: {
-      db: {
-        url: TEST_DB_URL,
-      },
-    },
-  });
-
-  await prisma.$connect();
-
-  await launchElectronApp();
+  app = await launchSharedApp({ dbPath: TEST_DB_PATH });
+  ({ window, prisma } = app);
 });
 
 /**
- * Test teardown: Clean up resources
+ * Before each test: empty the database, clear the session, reload the page.
  */
-test.afterEach(async () => {
-  if (prisma) {
-    await prisma.$disconnect();
-  }
+test.beforeEach(async () => {
+  if (!app) throw new Error('The app failed to launch in beforeAll');
+  await resetSharedApp(app);
+});
 
-  // Close Electron app and wait for process to fully terminate
-  await closeElectronApp(electronApp);
-
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  // Clean up test ~/.bloom/.env (restores original if there was one)
+/**
+ * After the file: close the app, delete the test database, and restore
+ * ~/.bloom/.env.
+ */
+test.afterAll(async () => {
+  await closeSharedApp(app);
+  app = undefined;
   cleanupTestBloomConfig();
 });
 
