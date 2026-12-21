@@ -441,7 +441,9 @@ jobs:
     strategy:
       fail-fast: false # Continue running on other platforms even if one fails
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Pinned: Playwright can't install Chromium on the newer image that
+        # ubuntu-latest points to.
+        os: [ubuntu-24.04, macos-latest, windows-latest]
 
     steps:
       - name: Checkout code
@@ -605,6 +607,15 @@ jobs:
 
       - name: Test packaged app database initialization
         run: npm run test:package:database
+
+      - name: Upload a screenshot of the packaged app on failure
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: packaged-app-screenshot
+          path: /tmp/bloom-package-test-screen.png
+          if-no-files-found: ignore
+          retention-days: 7
 
   all-checks-passed:
     name: All Checks Passed

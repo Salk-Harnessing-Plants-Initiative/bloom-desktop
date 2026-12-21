@@ -10,6 +10,12 @@
  * "Machine Configuration tests skip config setup - the test SHALL NOT create
  * ~/.bloom/.env to allow the natural redirect to occur"
  *
+ * A successful fetch is not tested here: it would log in to the live Bloom
+ * server, which CI can't rely on. The success path (scanner list fetched,
+ * dropdown filled, success message) is covered by the unit tests in
+ * tests/unit/pages/MachineConfiguration.test.tsx and
+ * tests/unit/config-store.test.ts.
+ *
  * PREREQUISITES:
  * 1. Start Electron Forge dev server: `npm run start` (keep running in Terminal 1)
  * 2. Run E2E tests: `npm run test:e2e` (in Terminal 2)
@@ -243,70 +249,5 @@ test.describe('Machine Configuration - Fetch Scanners Button', () => {
       'text=/Authentication failed|Failed to fetch|Invalid/',
       { timeout: 10000 }
     );
-  });
-
-  test('should populate scanner dropdown after successful fetch', async () => {
-    // Fill in VALID test credentials (from .env)
-    await window.fill(
-      'input[id*="creds-username"]',
-      process.env.BLOOM_TEST_USERNAME || 'bloom_desktop_test@salk.edu'
-    );
-    await window.fill(
-      'input[id*="creds-password"]',
-      process.env.BLOOM_TEST_PASSWORD || 'bloom_desktop_test_123'
-    );
-    await window.fill(
-      'input[id*="creds-anonkey"]',
-      process.env.BLOOM_ANON_KEY ||
-        'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.ewogICAgInJvbGUiOiAiYW5vbiIsCiAgICAiaXNzIjogInN1cGFiYXNlIiwKICAgICJpYXQiOiAxNjg3NTkwMDAwLAogICAgImV4cCI6IDE4NDU0NDI4MDAKfQ.ev7gXAhB8Uv6pgRF9B5oEpmlYI6l15DUIlAQBWSGxPU'
-    );
-
-    // Click the fetch button
-    const button = await window.locator(
-      'button:has-text("Fetch Scanners from Bloom")'
-    );
-    await button.click();
-
-    // Wait for success message
-    await window.waitForSelector('text=/Found \\d+ scanner/', {
-      timeout: 10000,
-    });
-
-    // Check that scanner dropdown is now populated
-    const scannerDropdown = await window.locator('select[id*="scanner-name"]');
-    const options = await scannerDropdown.locator('option').count();
-
-    // Should have at least 2 options (placeholder + at least 1 scanner)
-    expect(options).toBeGreaterThan(1);
-  });
-
-  test('should not require full form completion to fetch scanners', async () => {
-    // Fill ONLY credentials (not camera IP or scans directory)
-    await window.fill(
-      'input[id*="creds-username"]',
-      process.env.BLOOM_TEST_USERNAME || 'bloom_desktop_test@salk.edu'
-    );
-    await window.fill(
-      'input[id*="creds-password"]',
-      process.env.BLOOM_TEST_PASSWORD || 'bloom_desktop_test_123'
-    );
-    await window.fill(
-      'input[id*="creds-anonkey"]',
-      process.env.BLOOM_ANON_KEY ||
-        'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.ewogICAgInJvbGUiOiAiYW5vbiIsCiAgICAiaXNzIjogInN1cGFiYXNlIiwKICAgICJpYXQiOiAxNjg3NTkwMDAwLAogICAgImV4cCI6IDE4NDU0NDI4MDAKfQ.ev7gXAhB8Uv6pgRF9B5oEpmlYI6l15DUIlAQBWSGxPU'
-    );
-
-    // Click fetch button - should work without filling other fields
-    const button = await window.locator(
-      'button:has-text("Fetch Scanners from Bloom")'
-    );
-    await button.click();
-
-    // Should fetch successfully (this is the key UX improvement)
-    await window.waitForSelector('text=/Found \\d+ scanner/', {
-      timeout: 10000,
-    });
-
-    // Success! User can now select scanner and complete rest of form
   });
 });
