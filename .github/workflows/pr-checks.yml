@@ -436,7 +436,7 @@ jobs:
   # E2E tests with Playwright (dev build)
   test-e2e-dev:
     needs: build-python
-    name: Test - E2E Dev Build (${{ matrix.os }})
+    name: Test - E2E Dev Build (${{ matrix.os }}, ${{ matrix.shard }}/4)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false # Continue running on other platforms even if one fails
@@ -444,6 +444,9 @@ jobs:
         # Pinned: Playwright can't install Chromium on the newer image that
         # ubuntu-latest points to.
         os: [ubuntu-24.04, macos-latest, windows-latest]
+        # Splits the E2E suite into 4 shards per OS, run in parallel, so each
+        # job runs about a quarter of the tests (as on development).
+        shard: [1, 2, 3, 4]
 
     steps:
       - name: Checkout code
@@ -480,6 +483,9 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: 'pyproject.toml'
+          # This job installs nothing with uv, so there may be no cache to save;
+          # without this the post step fails the job (as on development).
+          ignore-nothing-to-cache: true
           python-version: '3.12'
 
       - name: Download Python executable
@@ -527,13 +533,13 @@ jobs:
 
       - name: Run Playwright E2E tests (Linux with Xvfb)
         if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" npm run test:e2e
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" npm run test:e2e -- --shard=${{ matrix.shard }}/4
         env:
           CI: true
 
       - name: Run Playwright E2E tests (macOS/Windows)
         if: runner.os != 'Linux'
-        run: npm run test:e2e
+        run: npm run test:e2e -- --shard=${{ matrix.shard }}/4
         env:
           CI: true
 
@@ -545,7 +551,7 @@ jobs:
         uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: playwright-results-${{ matrix.os }}
+          name: playwright-results-${{ matrix.os }}-shard-${{ matrix.shard }}
           path: |
             playwright-report/
             test-results/

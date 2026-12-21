@@ -20,8 +20,8 @@ import {
 import { PrismaClient } from '@prisma/client';
 import * as path from 'path';
 import * as fs from 'fs';
-import { execSync } from 'child_process';
 import { closeElectronApp } from './helpers/electron-cleanup';
+import { resetTestDatabase } from './helpers/test-database';
 import {
   createTestBloomConfig,
   cleanupTestBloomConfig,
@@ -109,21 +109,13 @@ async function seedBaseData() {
 test.beforeEach(async () => {
   createTestBloomConfig();
 
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
+  // Fresh copy of the empty template database (see helpers/test-database.ts)
+  resetTestDatabase(TEST_DB_PATH);
 
   prisma = new PrismaClient({
     datasources: { db: { url: TEST_DB_URL } },
   });
   await prisma.$connect();
-
-  const appRoot = path.join(__dirname, '../..');
-  execSync('npx prisma db push --skip-generate', {
-    cwd: appRoot,
-    env: { ...process.env, BLOOM_DATABASE_URL: TEST_DB_URL },
-    stdio: 'pipe',
-  });
 
   await seedBaseData();
   await launchElectronApp();

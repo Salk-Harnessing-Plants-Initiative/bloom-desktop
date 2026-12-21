@@ -32,9 +32,9 @@ import {
 } from '@playwright/test';
 import * as path from 'path';
 import * as fs from 'fs';
-import { execSync } from 'child_process';
 import { closeElectronApp } from './helpers/electron-cleanup';
 import { getEnvPath, getBloomDir } from './helpers/bloom-config';
+import { resetTestDatabase } from './helpers/test-database';
 
 // Import electron path
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -116,16 +116,7 @@ test.beforeEach(async () => {
     fs.unlinkSync(TEST_DB_PATH);
   }
 
-  // Create the test database file and apply schema
-  const appRoot = path.join(__dirname, '../..');
-  execSync('npx prisma db push --skip-generate', {
-    cwd: appRoot,
-    env: {
-      ...process.env,
-      BLOOM_DATABASE_URL: TEST_DB_URL,
-    },
-    stdio: 'pipe',
-  });
+  resetTestDatabase(TEST_DB_PATH);
 
   // Launch Electron app - it will redirect to Machine Configuration
   await launchElectronApp();
