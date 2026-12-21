@@ -45,6 +45,9 @@ vi.mock('../../../src/main/graviscan/start-scan-paths', () => ({
     sessionDir: '/home/user/.bloom/graviscan/session',
   }),
   buildTestScanPlan: vi.fn(),
+  fillSavedSaneNames: vi.fn(
+    async (_db: unknown, scanners: unknown) => scanners
+  ),
 }));
 
 vi.mock('../../../src/main/graviscan/image-handlers', () => ({

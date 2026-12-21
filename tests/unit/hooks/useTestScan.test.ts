@@ -26,7 +26,6 @@ describe('useTestScan', () => {
     return {
       scannerIds: ['sc-1', 'sc-2'],
       gridModes: { 'sc-1': '2grid' as const, 'sc-2': '2grid' as const },
-      saneNames: { 'sc-1': 'epkowa:usb:001:005', 'sc-2': 'epkowa:usb:001:006' },
     };
   }
 
@@ -81,6 +80,10 @@ describe('useTestScan', () => {
     expect(startScan.mock.calls[0][0].interval).toBeUndefined();
     // Marked as a test scan; the main process builds every path.
     expect(startScan.mock.calls[0][0].test).toBe(true);
+    // No device names: the main process fills them (#509).
+    for (const s of startScan.mock.calls[0][0].scanners) {
+      expect(s.saneName).toBe('');
+    }
     for (const s of startScan.mock.calls[0][0].scanners) {
       for (const p of s.plates) expect(p).not.toHaveProperty('output_path');
     }
@@ -178,7 +181,7 @@ describe('useTestScan', () => {
 
   it('no scanners assigned surfaces an error without calling startScan', async () => {
     const { result } = renderHook(() =>
-      useTestScan({ scannerIds: [], gridModes: {}, saneNames: {} })
+      useTestScan({ scannerIds: [], gridModes: {} })
     );
 
     await act(async () => {

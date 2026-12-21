@@ -6,6 +6,8 @@ import * as path from 'path';
 import {
   buildStartScanPlan,
   buildTestScanPlan,
+  fillSavedSaneNames,
+  type SavedAddressLookupLike,
   type StartScanLookupLike,
   type StartScanPathRequest,
 } from '../../../src/main/graviscan/start-scan-paths';
@@ -429,5 +431,100 @@ describe('buildTestScanPlan', () => {
       ],
     });
     expect('error' in plan).toBe(true);
+  });
+});
+
+/**
+ * The Capture Scan page no longer runs a USB check on load (#509), so Start
+ * Scan and Test Scan send `saneName: ''`. The main process fills it from the
+ * scanner's saved address; #382's spawn-time lookup then replaces it with the
+ * live name, falling back to this one.
+ */
+describe('fillSavedSaneNames', () => {
+  type Row = { id: string; usb_bus: number | null; usb_device: number | null };
+
+  function addressDb(rows: Row[]): SavedAddressLookupLike {
+    return { graviScanner: { findMany: vi.fn().mockResolvedValue(rows) } };
+  }
+
+  const plates = [] as never[];
+
+  it('fills an empty name from the saved bus and device', async () => {
+    const db = addressDb([{ id: 'sc-1', usb_bus: 1, usb_device: 7 }]);
+
+    const out = await fillSavedSaneNames(db, [
+      { scannerId: 'sc-1', saneName: '', plates },
+    ]);
+
+    expect(out[0].saneName).toBe('epkowa:interpreter:001:007');
+  });
+
+  it('keeps a name the page sent', async () => {
+    const db = addressDb([{ id: 'sc-1', usb_bus: 1, usb_device: 7 }]);
+
+    const out = await fillSavedSaneNames(db, [
+      { scannerId: 'sc-1', saneName: 'epkowa:interpreter:002:009', plates },
+    ]);
+
+    expect(out[0].saneName).toBe('epkowa:interpreter:002:009');
+  });
+
+  it('leaves the name empty when the row has no saved address', async () => {
+    const db = addressDb([{ id: 'sc-1', usb_bus: null, usb_device: 7 }]);
+
+    const out = await fillSavedSaneNames(db, [
+      { scannerId: 'sc-1', saneName: '', plates },
+    ]);
+
+    expect(out[0].saneName).toBe('');
+  });
+
+  it('leaves the name empty when the scanner has no row', async () => {
+    const db = addressDb([]);
+
+    const out = await fillSavedSaneNames(db, [
+      { scannerId: 'sc-1', saneName: '', plates },
+    ]);
+
+    expect(out[0].saneName).toBe('');
+  });
+
+  it('reads every empty-name scanner in one query, and none when all are named', async () => {
+    const db = addressDb([
+      { id: 'sc-1', usb_bus: 1, usb_device: 7 },
+      { id: 'sc-2', usb_bus: 1, usb_device: 8 },
+    ]);
+
+    const out = await fillSavedSaneNames(db, [
+      { scannerId: 'sc-1', saneName: '', plates },
+      { scannerId: 'sc-2', saneName: '', plates },
+      { scannerId: 'sc-3', saneName: 'epkowa:interpreter:001:009', plates },
+    ]);
+
+    expect(out.map((s) => s.saneName)).toEqual([
+      'epkowa:interpreter:001:007',
+      'epkowa:interpreter:001:008',
+      'epkowa:interpreter:001:009',
+    ]);
+    expect(db.graviScanner.findMany).toHaveBeenCalledTimes(1);
+    expect(db.graviScanner.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['sc-1', 'sc-2'] } },
+      select: { id: true, usb_bus: true, usb_device: true },
+    });
+
+    const named = addressDb([]);
+    await fillSavedSaneNames(named, [
+      { scannerId: 'sc-3', saneName: 'epkowa:interpreter:001:009', plates },
+    ]);
+    expect(named.graviScanner.findMany).not.toHaveBeenCalled();
+  });
+
+  it('does not change the scanners it was given', async () => {
+    const db = addressDb([{ id: 'sc-1', usb_bus: 1, usb_device: 7 }]);
+    const scanners = [{ scannerId: 'sc-1', saneName: '', plates }];
+
+    await fillSavedSaneNames(db, scanners);
+
+    expect(scanners[0].saneName).toBe('');
   });
 });

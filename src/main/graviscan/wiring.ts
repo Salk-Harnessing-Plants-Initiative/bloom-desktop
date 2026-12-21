@@ -21,6 +21,7 @@ import type { BrowserWindow } from 'electron';
 import { WedgeDetector, type WedgeDetectedEvent } from '../wedge-detector';
 import { SlackNotifier } from '../slack-notifier';
 import { scanLog } from './scan-logger';
+import { startStallMonitor, type StallMonitor } from '../main-stall-monitor';
 import { recordJobImagePath, type ScanCompleteLike } from './job-image-path';
 
 // =============================================================================
@@ -49,6 +50,7 @@ let _getMainWindow: (() => BrowserWindow | null) | null = null;
 let _coordinatorCreating: Promise<ScanCoordinator> | null = null;
 let wedgeDetector: WedgeDetector | null = null;
 let lastSeenCycleNumber = -1;
+let stallMonitor: StallMonitor | null = null;
 /** Set by `initGraviScan()`; used by `setupWedgeDetection()` to look up
  * a scanner's display_name/usb_port for Slack alert enrichment (#4). */
 let _db: ScannerLookupDb | null = null;
@@ -481,6 +483,11 @@ export async function initGraviScan(
   // Clean up old scan logs on startup
   cleanupOldLogs();
 
+  // Record main-process stalls in the scan log, so a reported freeze can be
+  // confirmed from the station's log (#509).
+  stallMonitor?.stop();
+  stallMonitor = startStallMonitor({ log: scanLog });
+
   // Report scanner-port identity problems to the durable scan log.
   //
   // Fire-and-forget deliberately: `initGraviScan` is awaited before
@@ -544,6 +551,9 @@ export async function shutdownGraviScan(): Promise<void> {
     console.log('GraviScan coordinator shut down');
   }
 
+  stallMonitor?.stop();
+  stallMonitor = null;
+
   // Close scan log stream
   try {
     const { closeScanLog } = await import('./scan-logger');
@@ -569,6 +579,8 @@ export async function _resetWiringState(): Promise<void> {
   wedgeDetector = null;
   lastSeenCycleNumber = -1;
   _db = null;
+  stallMonitor?.stop();
+  stallMonitor = null;
   // Dynamic import to avoid pulling in register-handlers (and its transitive
   // sharp/native dependencies) at module load time.
   const { _resetRegistration } = await import('./register-handlers');

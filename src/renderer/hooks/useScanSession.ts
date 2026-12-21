@@ -17,7 +17,6 @@ export interface UseScanSessionParams {
   resolution: number;
   scannerIds: string[];
   gridModes: Record<string, GridMode>;
-  saneNames: Record<string, string>;
   assignmentsByScanner: Record<string, PlateAssignment[]>;
   isContinuous: boolean;
   intervalMinutes: number;
@@ -314,7 +313,6 @@ export function useScanSession(
     resolution,
     scannerIds,
     gridModes,
-    saneNames,
     assignmentsByScanner,
     isContinuous,
     intervalMinutes,
@@ -873,7 +871,8 @@ export function useScanSession(
           scannerTotals[scannerId] = plates.length;
           scanners.push({
             scannerId,
-            saneName: saneNames[scannerId] ?? '',
+            // Filled by the main process: the page runs no USB check (#509).
+            saneName: '',
             plates,
           });
         }
@@ -999,7 +998,6 @@ export function useScanSession(
     resolution,
     scannerIds,
     gridModes,
-    saneNames,
     assignmentsByScanner,
     isContinuous,
     intervalMinutes,

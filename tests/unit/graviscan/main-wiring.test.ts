@@ -39,6 +39,11 @@ vi.mock('../../../src/main/graviscan/scanner-port-audit', () => ({
   auditScannerPorts: vi.fn().mockResolvedValue([]),
 }));
 
+const stopStallMonitor = vi.fn();
+vi.mock('../../../src/main/main-stall-monitor', () => ({
+  startStallMonitor: vi.fn(() => ({ stop: stopStallMonitor })),
+}));
+
 import {
   graviSessionFns,
   setupCoordinatorEventForwarding,
@@ -55,6 +60,7 @@ import {
   scanLog,
 } from '../../../src/main/graviscan/scan-logger';
 import { auditScannerPorts } from '../../../src/main/graviscan/scanner-port-audit';
+import { startStallMonitor } from '../../../src/main/main-stall-monitor';
 import { ScanCoordinator } from '../../../src/main/graviscan/scan-coordinator';
 
 describe('GraviScan wiring module', () => {
@@ -105,6 +111,25 @@ describe('GraviScan wiring module', () => {
 
       expect(cleanupOldLogs).toHaveBeenCalled();
       expect(registerGraviScanHandlers).toHaveBeenCalled();
+    });
+
+    // The main process records its own stalls in the scan log, so a reported
+    // freeze can be confirmed (#509).
+    it('starts the stall monitor, writing to the scan log', async () => {
+      await initGraviScan('graviscan', {} as any, {} as any, () => null);
+
+      expect(startStallMonitor).toHaveBeenCalledTimes(1);
+      const [opts] = vi.mocked(startStallMonitor).mock.calls[0];
+      opts.log('[MainStall] main process blocked for ~600 ms');
+      expect(scanLog).toHaveBeenCalledWith(
+        '[MainStall] main process blocked for ~600 ms'
+      );
+    });
+
+    it('does not start the stall monitor outside GraviScan mode', async () => {
+      await initGraviScan('cylinderscan', {} as any, {} as any, () => null);
+
+      expect(startStallMonitor).not.toHaveBeenCalled();
     });
 
     it('does NOT register handlers when mode is cylinderscan', async () => {
@@ -937,6 +962,17 @@ describe('GraviScan wiring module', () => {
 
       expect(shutdownFn).toHaveBeenCalled();
       expect(closeScanLog).toHaveBeenCalled();
+    });
+
+    it('stops the stall monitor before closing the scan log', async () => {
+      await initGraviScan('graviscan', {} as any, {} as any, () => null);
+
+      await shutdownGraviScan();
+
+      expect(stopStallMonitor).toHaveBeenCalledTimes(1);
+      expect(stopStallMonitor.mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(closeScanLog).mock.invocationCallOrder[0]
+      );
     });
 
     it('no-ops when no coordinator exists, still calls closeScanLog', async () => {

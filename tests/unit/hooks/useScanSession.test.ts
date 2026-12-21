@@ -32,7 +32,6 @@ function baseParams(
     resolution: 1200,
     scannerIds: ['sc-1'],
     gridModes: { 'sc-1': '2grid' as const },
-    saneNames: { 'sc-1': 'epkowa:usb:001:005' },
     assignmentsByScanner: {
       'sc-1': [
         plate({ plateIndex: '00' }),
@@ -160,10 +159,6 @@ describe('useScanSession', () => {
           baseParams({
             scannerIds: ['sc-1', 'sc-2'],
             gridModes: { 'sc-1': '2grid', 'sc-2': '2grid' },
-            saneNames: {
-              'sc-1': 'epkowa:usb:001:005',
-              'sc-2': 'epkowa:usb:001:006',
-            },
             assignmentsByScanner: {
               'sc-1': [
                 plate({ plateIndex: '00' }),
@@ -454,6 +449,9 @@ describe('useScanSession', () => {
     expect(req.scanners.map((s: { scannerId: string }) => s.scannerId)).toEqual(
       ['sc-1']
     );
+    // No device name: the page runs no USB check (#509); the main process
+    // fills it from the saved address and #382 looks up the live one.
+    expect(req.scanners[0].saneName).toBe('');
     expect(req.metadata).toEqual({
       experimentId: 'exp-1',
       phenotyperId: 'pheno-1',
