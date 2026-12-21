@@ -28,13 +28,22 @@ TIMEOUT=30  # seconds
 LOG_FILE="/tmp/bloom-package-test.log"
 PLATFORM=$(uname -s)
 
+# Never touch a real database. Everything this test creates lives in a new,
+# empty directory: the app gets its own test database through
+# BLOOM_DATABASE_URL (it reads that before its default ~/.bloom/data/bloom.db),
+# and HOME points there too, so the app doesn't read a real ~/.bloom/.env.
+# The directory is new, so there is nothing to delete first.
+TMP_ROOT="${TMPDIR:-/tmp}"
+TEST_DIR="$(mktemp -d "${TMP_ROOT%/}/bloom-package-test.XXXXXX")"
+DB_PATH="$TEST_DIR/bloom-package-test.db"
+export BLOOM_DATABASE_URL="file:$DB_PATH"
+export HOME="$TEST_DIR"
+
 # Platform-specific app path
 if [ "$PLATFORM" = "Darwin" ]; then
   APP_PATH="out/Bloom Desktop-darwin-arm64/Bloom Desktop.app/Contents/MacOS/Bloom Desktop"
-  DB_PATH="$HOME/.bloom/data/bloom.db"
 elif [ "$PLATFORM" = "Linux" ]; then
   APP_PATH="out/Bloom Desktop-linux-x64/bloom-desktop"
-  DB_PATH="$HOME/.bloom/data/bloom.db"
 else
   echo "[ERROR] Unsupported platform: $PLATFORM"
   exit 1
@@ -62,7 +71,6 @@ echo ""
 
 # Clean up any previous test artifacts
 rm -f "$LOG_FILE"
-rm -rf "$DB_PATH"
 
 # =========================================
 # Step 1: Apply schema externally (BEFORE app launch)
@@ -249,6 +257,14 @@ else
   echo "  [INFO] Database state log not found (may be OK if using different log format)"
 fi
 
+# The app must have opened this test's database, not a default one.
+if grep "\[Database\] Using BLOOM_DATABASE_URL" "$LOG_FILE" | grep -qF "$(basename "$DB_PATH")"; then
+  echo "  [PASS] App opened the test database"
+else
+  echo "[FAIL] The app didn't report opening the test database ($DB_PATH)"
+  grep "\[Database\]" "$LOG_FILE" | head -5 || true
+  exit 1
+fi
 echo ""
 echo "[PASS] All tests passed!"
 echo ""

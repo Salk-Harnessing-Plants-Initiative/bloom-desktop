@@ -236,18 +236,20 @@ This script:
 3. Verifies the app started successfully
 4. Exits with success/failure
 
-**Test script location:** `scripts/test-package-database.sh`
+**Test script location:** `scripts/test-package-database-full.sh` (`npm run test:package:database`). It runs on its own test database in a new temporary directory and never touches `~/.bloom/data/bloom.db`.
 
 ## Resetting the Production Database
 
-To start fresh:
+To start fresh on a development machine (never on a station, where this is the
+research data): set the current database aside under a dated name rather than
+deleting it, so it can be put back.
 
 ```bash
-# Remove the database
-rm -rf ~/.bloom/data/bloom.db
+# Set the current database aside (nothing is deleted)
+mv ~/.bloom/data/bloom.db ~/.bloom/data/bloom.db.set-aside-$(date +%Y%m%d-%H%M%S)
 
-# Re-apply schema
-BLOOM_DATABASE_URL="file:$HOME/.bloom/data/bloom.db" npx prisma db push --skip-generate
+# Create a new one with every migration applied
+BLOOM_DATABASE_URL="file:$HOME/.bloom/data/bloom.db" npx prisma migrate deploy
 
 # Re-seed
 npm run seed:production

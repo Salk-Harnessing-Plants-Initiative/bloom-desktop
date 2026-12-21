@@ -41,21 +41,19 @@ const WINDOW_TIMEOUT_MS = 30_000;
 const DB_READY_TIMEOUT_MS = 30_000;
 const DB_READY_POLL_INTERVAL_MS = 500;
 
-function resolveDbPath(): string {
-  // os.homedir() queries the OS directly, matching what the app itself gets
-  // from Electron's app.getPath('home') (database.ts:192) — process.env.HOME
-  // isn't consulted by the app on Windows at all, and a shell environment
-  // (e.g. Git Bash) can set HOME to a value that differs from the OS profile
-  // dir, which would silently point this check at a path the app never
-  // touches.
-  return path.join(os.homedir(), '.bloom', 'data', 'bloom.db');
+/**
+ * A test database in a new, empty temporary directory. The app is pointed at
+ * it through BLOOM_DATABASE_URL, which it reads before its default
+ * ~/.bloom/data/bloom.db, so this test never touches the real database of
+ * the machine it runs on (a station or a developer's). The directory is new,
+ * so there is nothing to delete first.
+ */
+function createTestDbPath(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bloom-package-launch-'));
+  return path.join(dir, 'bloom-package-test.db');
 }
 
 function applySchemaExternally(dbPath: string): void {
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  if (fs.existsSync(dbPath)) {
-    fs.rmSync(dbPath);
-  }
   console.log(`[INFO] Applying database schema externally at ${dbPath}...`);
   execSync('npx prisma migrate deploy', {
     env: { ...process.env, BLOOM_DATABASE_URL: `file:${dbPath}` },
@@ -146,13 +144,19 @@ async function verifySharpLoads(
 }
 
 async function main(): Promise<void> {
-  const dbPath = resolveDbPath();
+  const dbPath = createTestDbPath();
   applySchemaExternally(dbPath);
 
   const appPath = resolveStagedAppPath(process.platform, process.arch);
   console.log(`[INFO] Launching packaged app: ${appPath}`);
 
-  const electronApp = await electron.launch({ executablePath: appPath });
+  const electronApp = await electron.launch({
+    executablePath: appPath,
+    env: {
+      ...process.env,
+      BLOOM_DATABASE_URL: `file:${dbPath}`,
+    } as Record<string, string>,
+  });
 
   try {
     console.log('[INFO] Waiting for a window to render...');
