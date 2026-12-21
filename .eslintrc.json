@@ -16,7 +16,7 @@
   "parser": "@typescript-eslint/parser",
   "overrides": [
     {
-      "files": ["src/main/**/*.ts"],
+      "files": ["src/main/**/*.ts", "src/types/**/*.ts", "src/utils/**/*.ts"],
       "excludedFiles": ["src/main/prisma-module.ts"],
       "rules": {
         "@typescript-eslint/no-restricted-imports": [
@@ -26,7 +26,19 @@
               {
                 "name": "@prisma/client",
                 "allowTypeImports": true,
-                "message": "Import '@prisma/client' only with 'import type'. Get anything used at run time from loadPrismaModule() in prisma-module.ts: a plain import stops the packaged app from starting."
+                "message": "Import Prisma only with 'import type'. Get anything used at run time from loadPrismaModule() in src/main/prisma-module.ts: a plain import stops the packaged app from starting."
+              },
+              {
+                "name": ".prisma/client",
+                "allowTypeImports": true,
+                "message": "Import Prisma only with 'import type'. Get anything used at run time from loadPrismaModule() in src/main/prisma-module.ts: a plain import stops the packaged app from starting."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["@prisma/client/*", ".prisma/client/*"],
+                "allowTypeImports": true,
+                "message": "Import Prisma only with 'import type'. Get anything used at run time from loadPrismaModule() in src/main/prisma-module.ts: a plain import stops the packaged app from starting."
               }
             ]
           }
