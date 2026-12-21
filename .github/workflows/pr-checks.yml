@@ -13,6 +13,13 @@ permissions:
   contents: read # Read repository contents
   pull-requests: write # Write PR comments (for future coverage reports)
 
+# A new push to a PR cancels that PR's older, still-running run, so outdated
+# commits don't hold runners (macOS runners are limited per organization).
+# Pushes to main are never cancelled. Same block as on development.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # ==============================================================================
   # This workflow runs multiple jobs across different operating systems:
@@ -23,10 +30,14 @@ jobs:
   # 5. test-python: pytest with 80% coverage (Linux only)
   # 6. test-e2e-coverage: IPC handler test coverage check with 90% minimum (Linux only)
   # 7. test-integration: IPC, camera, DAQ, scanner, and scanner-database tests
-  #    across Linux, macOS, Windows
+  #    across Linux and Windows
   # 8. test-e2e-dev: Playwright E2E tests with webpack dev build
-  #    across Linux, macOS, Windows
-  # 9. test-package-database: Packaged app database initialization (macOS only)
+  #    across Linux and Windows
+  # 9. test-package-database: Packaged app database initialization (Linux)
+  #
+  # No macOS on PRs: no scanning station runs it, and the organization's few
+  # macOS runners made every PR wait. macos-checks.yml runs the macOS jobs on
+  # demand (Actions > macOS Checks > Run workflow).
   # 10. all-checks-passed: Summary job (only runs if all pass)
   #
   # All integration tests use mock hardware for CI environment
@@ -269,13 +280,27 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # No macOS on PRs: see macos-checks.yml.
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
 
+      # Reuse the executable built for the same Python sources. The key covers
+      # everything PyInstaller reads: python/ (including main.spec), the
+      # dependencies (pyproject.toml, uv.lock), the OS, CPU and Python version,
+      # and this workflow file, so a change to the build steps rebuilds too.
+      # To throw away a bad cached build, bump the v1 prefix.
+      - name: Restore Python executable from cache
+        id: python-exe-cache
+        uses: actions/cache@v4
+        with:
+          path: dist/
+          key: python-exe-v1-${{ runner.os }}-${{ runner.arch }}-py3.12-${{ hashFiles('python/**', 'pyproject.toml', 'uv.lock', '.github/workflows/pr-checks.yml') }}
+
       - name: Setup uv
+        if: steps.python-exe-cache.outputs.cache-hit != 'true'
         uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
@@ -283,6 +308,7 @@ jobs:
           python-version: '3.12'
 
       - name: Build Python executable
+        if: steps.python-exe-cache.outputs.cache-hit != 'true'
         run: |
           uv sync --extra dev --frozen
           uv run pyinstaller python/main.spec
@@ -293,6 +319,8 @@ jobs:
           name: python-executable-${{ runner.os }}
           path: dist/
           retention-days: 1
+          # Fail here, not in every job that downloads it, if dist/ is empty.
+          if-no-files-found: error
 
   # Integration tests
   test-integration:
@@ -301,7 +329,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # No macOS on PRs: see macos-checks.yml.
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Checkout code
@@ -379,16 +408,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: false
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: false
-          docker-images: true
-          swap-storage: true
+      - name: Show free disk space
+        # Runners now start with ~87 GB free on /, so the old cleanup step
+        # (jlumbroso/free-disk-space, 1.5-2.5 min a job) is no longer needed.
+        # Logged so an out-of-space failure is easy to spot.
+        run: df -h /
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -442,8 +466,8 @@ jobs:
       fail-fast: false # Continue running on other platforms even if one fails
       matrix:
         # Pinned: Playwright can't install Chromium on the newer image that
-        # ubuntu-latest points to.
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        # ubuntu-latest points to. No macOS on PRs: see macos-checks.yml.
+        os: [ubuntu-24.04, windows-latest]
         # Splits the E2E suite into 4 shards per OS, run in parallel, so each
         # job runs about a quarter of the tests (as on development).
         shard: [1, 2, 3, 4]
@@ -452,17 +476,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Free disk space (Linux)
+      - name: Show free disk space (Linux)
         if: runner.os == 'Linux'
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: false
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: false
-          docker-images: true
-          swap-storage: true
+        # Runners now start with ~87 GB free on /, so the old cleanup step
+        # (jlumbroso/free-disk-space, 1.5-2.5 min a job) is no longer needed.
+        # Logged so an out-of-space failure is easy to spot.
+        run: df -h /
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -503,8 +522,9 @@ jobs:
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-      - name: Install Playwright browsers
-        run: npx playwright install --with-deps
+      # No "npx playwright install": the tests drive Electron, which brings its
+      # own Chromium, so Playwright's browsers were never used (development
+      # doesn't install them either).
 
       - name: Generate Prisma Client
         run: npx prisma generate
@@ -519,17 +539,17 @@ jobs:
         run: |
           xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" npm run start &
           echo $! > electron-forge.pid
-          # Wait for webpack build to complete
-          sleep 45
+          # Wait for the webpack build: returns as soon as it is ready
+          node scripts/wait-for-dev-server.js 180
 
-      - name: Start Electron Forge dev server in background (macOS/Windows)
+      - name: Start Electron Forge dev server in background (Windows)
         if: runner.os != 'Linux'
         shell: bash
         run: |
           npm run start &
           echo $! > electron-forge.pid
-          # Wait for webpack build to complete
-          sleep 30
+          # Wait for the webpack build: returns as soon as it is ready
+          node scripts/wait-for-dev-server.js 180
 
       - name: Run Playwright E2E tests (Linux with Xvfb)
         if: runner.os == 'Linux'
@@ -537,7 +557,7 @@ jobs:
         env:
           CI: true
 
-      - name: Run Playwright E2E tests (macOS/Windows)
+      - name: Run Playwright E2E tests (Windows)
         if: runner.os != 'Linux'
         run: npm run test:e2e -- --shard=${{ matrix.shard }}/4
         env:
@@ -557,15 +577,26 @@ jobs:
             test-results/
           retention-days: 7
 
-  # Test packaged app database integration (macOS only for speed)
+  # Test packaged app database integration, on Linux (what the GraviScan rig
+  # runs). The macOS version runs on demand in macos-checks.yml.
   test-package-database:
     needs: build-python
-    name: Test - Packaged App Database (macOS)
-    runs-on: macos-latest
+    name: Test - Packaged App Database (Linux)
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
+
+      # npm run package builds both native parts on Linux:
+      # - build:native compiles the libusb filter shim (libusb-1.0-0-dev,
+      #   pkg-config);
+      # - build:python installs the graviscan-linux extra, whose python-sane
+      #   compiles against SANE's headers (libsane-dev).
+      - name: Install system dependencies for the native and Python builds
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libusb-1.0-0-dev pkg-config libsane-dev
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -611,15 +642,19 @@ jobs:
       - name: Package application
         run: npm run package
 
+      # A virtual display for the app's window; Chromium's sandbox can't start
+      # on the Ubuntu runners (the dev-build E2E job turns it off the same way).
       - name: Test packaged app database initialization
-        run: npm run test:package:database
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1280x960x24" npm run test:package:database
+        env:
+          ELECTRON_DISABLE_SANDBOX: 1
 
       - name: Upload a screenshot of the packaged app on failure
         uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: packaged-app-screenshot
-          path: /tmp/bloom-package-test-screen.png
+          path: ${{ env.BLOOM_PACKAGE_TEST_DIR }}/screen.png
           if-no-files-found: ignore
           retention-days: 7
 
