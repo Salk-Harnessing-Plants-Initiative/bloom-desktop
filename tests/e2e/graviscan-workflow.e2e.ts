@@ -205,7 +205,9 @@ test.describe.serial('GraviScan Workflow', () => {
   // =========================================================================
 
   test('should show experiment with scans in GraviScan browse view', async () => {
-    // Seed a scan so browse has data
+    // Seed a scan session with one scan so browse has data. Browse Scans lists
+    // waves read from scan sessions (one per Start Scan), and leaves out scans
+    // that belong to no session.
     const experiment = await prisma.experiment.findFirst({
       where: { name: 'GraviScan E2E Experiment' },
     });
@@ -224,11 +226,19 @@ test.describe.serial('GraviScan Workflow', () => {
         });
       }
 
+      const session = await prisma.graviScanSession.create({
+        data: {
+          experiment_id: experiment.id,
+          phenotyper_id: phenotyper.id,
+        },
+      });
+
       await prisma.graviScan.create({
         data: {
           experiment_id: experiment.id,
           phenotyper_id: phenotyper.id,
           scanner_id: scanner.id,
+          session_id: session.id,
           path: '/test/scan/e2e-browse',
           grid_mode: '2grid',
           plate_index: '00',
@@ -245,17 +255,22 @@ test.describe.serial('GraviScan Workflow', () => {
 
     await window.waitForLoadState('networkidle', { timeout: 10000 });
 
-    // Seeded experiment should appear
-    await expect(window.locator('text=GraviScan E2E Experiment')).toBeVisible({
-      timeout: 10000,
-    });
+    // The seeded wave should appear as a row for the experiment
+    const waveRow = window
+      .getByTestId('wave-row')
+      .filter({ hasText: 'GraviScan E2E Experiment' });
+    await expect(waveRow).toBeVisible({ timeout: 10000 });
+    await expect(waveRow).toContainText('Wave 1');
 
-    // Click experiment to view detail
-    await window.click('text=GraviScan E2E Experiment');
+    // Open the wave's images
+    await waveRow.getByRole('button', { name: 'View Images' }).click();
 
-    // Detail should show scan data
+    // The experiment's own page opens, headed with its name
     await expect(
-      window.locator('text=/wave|scan|Plate_1|2grid/i').first()
+      window.getByRole('heading', {
+        level: 1,
+        name: 'GraviScan E2E Experiment',
+      })
     ).toBeVisible({ timeout: 10000 });
   });
 
