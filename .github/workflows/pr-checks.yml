@@ -289,14 +289,15 @@ jobs:
 
       # Reuse the executable built for the same Python sources. The key covers
       # everything PyInstaller reads: python/ (including main.spec), the
-      # dependencies (pyproject.toml, uv.lock), the OS, CPU and Python version.
-      # Bump the v1 prefix to force a rebuild.
+      # dependencies (pyproject.toml, uv.lock), the OS, CPU and Python version,
+      # and this workflow file, so a change to the build steps rebuilds too.
+      # To throw away a bad cached build, bump the v1 prefix.
       - name: Restore Python executable from cache
         id: python-exe-cache
         uses: actions/cache@v4
         with:
           path: dist/
-          key: python-exe-v1-${{ runner.os }}-${{ runner.arch }}-py3.12-${{ hashFiles('python/**', 'pyproject.toml', 'uv.lock') }}
+          key: python-exe-v1-${{ runner.os }}-${{ runner.arch }}-py3.12-${{ hashFiles('python/**', 'pyproject.toml', 'uv.lock', '.github/workflows/pr-checks.yml') }}
 
       - name: Setup uv
         if: steps.python-exe-cache.outputs.cache-hit != 'true'
@@ -407,16 +408,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Free disk space
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: false
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: false
-          docker-images: true
-          swap-storage: true
+      - name: Show free disk space
+        # Runners now start with ~87 GB free on /, so the old cleanup step
+        # (jlumbroso/free-disk-space, 1.5-2.5 min a job) is no longer needed.
+        # Logged so an out-of-space failure is easy to spot.
+        run: df -h /
 
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -477,17 +473,12 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      - name: Free disk space (Linux)
+      - name: Show free disk space (Linux)
         if: runner.os == 'Linux'
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: false
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: false
-          docker-images: true
-          swap-storage: true
+        # Runners now start with ~87 GB free on /, so the old cleanup step
+        # (jlumbroso/free-disk-space, 1.5-2.5 min a job) is no longer needed.
+        # Logged so an out-of-space failure is easy to spot.
+        run: df -h /
 
       - name: Setup Node.js
         uses: actions/setup-node@v6

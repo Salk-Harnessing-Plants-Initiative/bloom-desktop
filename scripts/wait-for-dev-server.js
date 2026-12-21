@@ -31,10 +31,18 @@ const timeoutS = Number(process.argv[2]) || DEFAULT_TIMEOUT_S;
 const startedAt = Date.now();
 const deadline = startedAt + timeoutS * 1000;
 
-/** Resolve to the HTTP status of RENDERER_URL, or 0 if it can't be reached. */
+/**
+ * Resolve to the HTTP status of RENDERER_URL, or 0 if it can't be reached. A
+ * request never waits past the overall deadline, so the timeout given on the
+ * command line is the most this script waits.
+ */
 function rendererStatus() {
+  const timeout = Math.max(
+    1000,
+    Math.min(REQUEST_TIMEOUT_MS, deadline - Date.now())
+  );
   return new Promise((resolve) => {
-    const req = http.get(RENDERER_URL, { timeout: REQUEST_TIMEOUT_MS }, (res) => {
+    const req = http.get(RENDERER_URL, { timeout }, (res) => {
       res.resume();
       resolve(res.statusCode || 0);
     });

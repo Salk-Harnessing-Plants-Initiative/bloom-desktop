@@ -23,13 +23,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
-      # Same cache as pr-checks.yml's build-python (see the key there).
+      # Same kind of cache as pr-checks.yml's build-python (see the key there),
+      # keyed on this workflow file instead.
       - name: Restore Python executable from cache
         id: python-exe-cache
         uses: actions/cache@v4
         with:
           path: dist/
-          key: python-exe-v1-${{ runner.os }}-${{ runner.arch }}-py3.12-${{ hashFiles('python/**', 'pyproject.toml', 'uv.lock') }}
+          key: python-exe-v1-${{ runner.os }}-${{ runner.arch }}-py3.12-${{ hashFiles('python/**', 'pyproject.toml', 'uv.lock', '.github/workflows/macos-checks.yml') }}
 
       - name: Setup uv
         if: steps.python-exe-cache.outputs.cache-hit != 'true'
