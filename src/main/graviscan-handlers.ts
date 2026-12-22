@@ -30,6 +30,12 @@ import { getScanSession, setScanSession, markScanJobRecorded } from './main';
 import { uploadAllPendingScans } from './graviscan-upload';
 import { runBoxBackup } from './box-backup';
 import { readQrCodes } from './qr-reader';
+import {
+  detectSwaps,
+  plateCheckStatus,
+  saveVerificationStatuses,
+  type PlateCheckStatus,
+} from './graviscan-verify';
 import type {
   DetectedScanner,
   GraviConfig,
@@ -1041,13 +1047,7 @@ export function registerGraviscanHandlers(
 
         getMainWindow?.()?.webContents.send('graviscan:verify-started');
 
-        type VerifyStatus =
-          | 'verified'
-          | 'incorrect'
-          | 'unreadable'
-          | 'skipped'
-          | 'needs_review'
-          | 'duplicate_qr';
+        type VerifyStatus = PlateCheckStatus;
 
         const results: Array<{
           scannerId: string;
@@ -1197,18 +1197,11 @@ export function registerGraviscanHandlers(
             console.error('[GraviScan:VERIFY] DB lookup failed:', lookupErr);
           }
 
-          // Determine status
-          let status: VerifyStatus;
-          if (isInconsistent) {
-            // QR codes map to different plates — flag for manual review, don't auto-correct
-            status = 'needs_review';
-          } else if (!detectedPlateId) {
-            status = 'unreadable';
-          } else if (detectedPlateId === plate.assignedPlateId) {
-            status = 'verified';
-          } else {
-            status = 'incorrect';
-          }
+          const status: VerifyStatus = plateCheckStatus(
+            detectedPlateId,
+            plate.assignedPlateId,
+            isInconsistent
+          );
 
           const result = {
             ...plate,
@@ -1231,56 +1224,7 @@ export function registerGraviscanHandlers(
         }
 
         // Detect swaps — two incorrect results where each detected the other's assigned plate_id
-        const swaps: Array<{
-          position1: {
-            scannerId: string;
-            plateIndex: string;
-            assignedPlateId: string;
-          };
-          position2: {
-            scannerId: string;
-            plateIndex: string;
-            assignedPlateId: string;
-          };
-        }> = [];
-
-        const incorrectResults = results.filter(
-          (r) => r.status === 'incorrect' && r.detectedPlateId
-        );
-
-        for (const result of incorrectResults) {
-          const swapMatch = incorrectResults.find(
-            (other) =>
-              other !== result &&
-              other.detectedPlateId === result.assignedPlateId &&
-              result.detectedPlateId === other.assignedPlateId
-          );
-
-          if (swapMatch) {
-            const alreadyRecorded = swaps.some(
-              (s) =>
-                (s.position1.assignedPlateId === result.assignedPlateId &&
-                  s.position2.assignedPlateId === swapMatch.assignedPlateId) ||
-                (s.position1.assignedPlateId === swapMatch.assignedPlateId &&
-                  s.position2.assignedPlateId === result.assignedPlateId)
-            );
-
-            if (!alreadyRecorded) {
-              swaps.push({
-                position1: {
-                  scannerId: result.scannerId,
-                  plateIndex: result.plateIndex,
-                  assignedPlateId: result.assignedPlateId,
-                },
-                position2: {
-                  scannerId: swapMatch.scannerId,
-                  plateIndex: swapMatch.plateIndex,
-                  assignedPlateId: swapMatch.assignedPlateId,
-                },
-              });
-            }
-          }
-        }
+        const swaps = detectSwaps(results);
 
         // Perform database corrections for detected swaps
         for (const swap of swaps) {
@@ -1361,39 +1305,7 @@ export function registerGraviscanHandlers(
         }
 
         // Update verification_status in DB
-        for (const result of results) {
-          let finalStatus: string = result.status;
-
-          if (
-            finalStatus === 'incorrect' &&
-            swaps.some(
-              (s) =>
-                s.position1.assignedPlateId === result.assignedPlateId ||
-                s.position2.assignedPlateId === result.assignedPlateId
-            )
-          ) {
-            finalStatus = 'swapped';
-          } else if (finalStatus === 'incorrect') {
-            finalStatus = 'unreadable';
-          }
-
-          try {
-            await db.graviScanPlateAssignment.updateMany({
-              where: {
-                scanner_id: result.scannerId,
-                plate_index: result.plateIndex,
-              },
-              data: {
-                verification_status: finalStatus,
-              } as Record<string, unknown>,
-            });
-          } catch (dbErr) {
-            console.error(
-              '[GraviScan:VERIFY] Failed to update verification_status:',
-              dbErr
-            );
-          }
-        }
+        await saveVerificationStatuses(db, experimentId, results, swaps);
 
         const verified = results.filter((r) => r.status === 'verified').length;
         const unreadable = results.filter(
