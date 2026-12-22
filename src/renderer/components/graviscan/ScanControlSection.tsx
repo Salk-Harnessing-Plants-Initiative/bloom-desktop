@@ -60,16 +60,21 @@ export function ScanControlSection({
     : null;
 
   // Start Scan and Test Scan block each other, including while either is
-  // still being set up (#505).
+  // still being set up (#505). Both also wait for a cancel to finish
+  // stopping the scanners, which goes on after the scan has stopped.
   const startDisabled =
     !scanSession.canStartScan ||
     scanSession.isScanning ||
     scanSession.isStarting ||
+    isCancelling ||
     testScan.isTesting ||
     !!startBlockedReason ||
     !!intervalError;
   const testDisabled =
-    testScan.isTesting || scanSession.isScanning || scanSession.isStarting;
+    testScan.isTesting ||
+    scanSession.isScanning ||
+    scanSession.isStarting ||
+    isCancelling;
 
   async function handleCancel() {
     setIsCancelling(true);

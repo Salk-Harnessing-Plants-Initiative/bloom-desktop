@@ -35,8 +35,22 @@ let registered = false;
 /** A Start Scan or Test Scanners request is being set up (#505). */
 let starting = false;
 
+/** A Cancel is still stopping the scanners (#506 review, item 8). */
+let cancelling = false;
+
 /** Refusal for a second start while the first is still being set up. */
 export const ALREADY_STARTING = 'A scan is already starting.';
+
+/** Refusal while a Cancel is still stopping the scanners. */
+export const CANCEL_STILL_RUNNING =
+  'The last scan is still being cancelled. Try again in a few seconds.';
+
+/**
+ * Refusal while the last session's QR check runs: a swap it corrects would
+ * not reach a session that had already started (#506 review, item 9).
+ */
+export const QR_CHECK_STILL_RUNNING =
+  "The last scan's QR check is still running. Try again when it has finished.";
 
 /**
  * Error returned to the renderer for any path that fails containment.
@@ -299,6 +313,10 @@ export function registerGraviScanHandlers(
     // building its plan, opening the session row or starting the scanners
     // is refused, so two starts can't both get through (#505).
     if (starting) return { success: false, error: ALREADY_STARTING };
+    if (cancelling) return { success: false, error: CANCEL_STILL_RUNNING };
+    if (sessionRecords?.getLastSession()?.verifying) {
+      return { success: false, error: QR_CHECK_STILL_RUNNING };
+    }
     starting = true;
     try {
       return await startScanRequest(params);
@@ -400,15 +418,22 @@ export function registerGraviScanHandlers(
     )()
   );
 
-  ipcMain.handle('graviscan:cancel-scan', () =>
-    wrapHandler(() =>
-      sessionHandlers.cancelScan(
-        getCoordinator(),
-        sessionFns,
-        sessionRecords?.hooks
-      )
-    )()
-  );
+  ipcMain.handle('graviscan:cancel-scan', async () => {
+    // Start is refused until the scanners have stopped: a session started
+    // sooner would open on workers that are about to be cleared.
+    cancelling = true;
+    try {
+      return await wrapHandler(() =>
+        sessionHandlers.cancelScan(
+          getCoordinator(),
+          sessionFns,
+          sessionRecords?.hooks
+        )
+      )();
+    } finally {
+      cancelling = false;
+    }
+  });
 
   // Returns `retryScanner()`'s own `{ success, error? }` shape directly
   // (matching `disable-scanner`'s convention above) rather than via
@@ -674,4 +699,5 @@ export function registerGraviScanHandlers(
 export function _resetRegistration(): void {
   registered = false;
   starting = false;
+  cancelling = false;
 }

@@ -487,4 +487,40 @@ describe('ScanControlSection', () => {
     expect(screen.getByRole('button', { name: 'Start Scan' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Test Scan' })).toBeDisabled();
   });
+
+  it('keeps Start Scan and Test Scan disabled until a cancel has finished, after the scan has stopped (#506 review)', async () => {
+    let finishCancel!: () => void;
+    const cancel = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishCancel = resolve;
+        })
+    );
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <ScanControlSection
+        {...baseProps({
+          scanSession: scanSession({ isScanning: true, cancelScan: cancel }),
+        })}
+      />
+    );
+    await user.click(screen.getByRole('button', { name: /^cancel$/i }));
+
+    // `cancelled` arrives before the scanners have stopped.
+    rerender(
+      <ScanControlSection
+        {...baseProps({
+          scanSession: scanSession({ isScanning: false, cancelScan: cancel }),
+        })}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Start Scan' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Test Scan' })).toBeDisabled();
+
+    await act(async () => {
+      finishCancel();
+    });
+    expect(screen.getByRole('button', { name: 'Start Scan' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Test Scan' })).toBeEnabled();
+  });
 });
