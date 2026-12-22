@@ -152,6 +152,42 @@ describe('useScanSession', () => {
 
   // ── Reducer core (task 12.1) ────────────────────────────────────────────
 
+  it('reports isStarting while Start is starting the scanners, and refuses a second start then (#506 review)', async () => {
+    let finishStart!: () => void;
+    startScan.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishStart = () =>
+            resolve({ success: true, data: { success: true } });
+        })
+    );
+    const { result } = renderHook(() => useScanSession(baseParams()), {
+      wrapper: wedgeWrapper,
+    });
+    await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+    expect(result.current.isStarting).toBe(false);
+
+    let first!: Promise<void>;
+    act(() => {
+      first = result.current.startScan();
+    });
+    await waitFor(() => expect(startScan).toHaveBeenCalledTimes(1));
+    expect(result.current.isStarting).toBe(true);
+    expect(result.current.isScanning).toBe(false);
+
+    await act(async () => {
+      await result.current.startScan();
+    });
+    expect(startScan).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finishStart();
+      await first;
+    });
+    expect(result.current.isStarting).toBe(false);
+    expect(result.current.isScanning).toBe(true);
+  });
+
   it('JOB_COMPLETE derives per-scanner progress from the post-update pending-jobs state', async () => {
     // A second scanner's job stays pending throughout, so the session
     // itself doesn't end when sc-1's jobs finish — otherwise SCAN_ENDED's
