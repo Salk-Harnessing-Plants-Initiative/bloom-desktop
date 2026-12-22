@@ -20,8 +20,10 @@ export interface UseScanSessionParams {
   saneNames: Record<string, string>;
   assignmentsByScanner: Record<string, PlateAssignment[]>;
   isContinuous: boolean;
-  intervalMinutes: number;
-  durationMinutes: number;
+  /** null until the operator types a value; the page keeps Start disabled
+   * until both hold a number above 0 in continuous mode. */
+  intervalMinutes: number | null;
+  durationMinutes: number | null;
   /** Called when on-mount restore (design.md Decision 4) finds an active
    * session whose waveNumber differs from the caller's own — `waveNumber`
    * is owned by `useWaveNumber`, not this hook, so restoration is surfaced
@@ -394,11 +396,11 @@ export function useScanSession(
   // Read by the IPC-listener effect (deps: []) below to tell single-mode
   // (one cycle, job-completion IS session-completion) from continuous mode
   // (many cycles, job-completion only means "this cycle" — the backend's
-  // own interval-complete event is the sole session-end signal).
-  const isContinuousRef = useRef(isContinuous);
-  useEffect(() => {
-    isContinuousRef.current = isContinuous;
-  }, [isContinuous]);
+  // own interval-complete event is the sole session-end signal). It is the
+  // running session's own mode, set when this page starts a session or
+  // restores one from the main process — never the page's checkbox, which
+  // the operator can change, or which can be reset when the page reopens.
+  const sessionContinuousRef = useRef(false);
 
   // Frozen once per session — NOT continuously mirrored like the old
   // `contextRef` was (design.md Decision 13). Set once in `startScan()`
@@ -477,7 +479,7 @@ export function useScanSession(
       // mode session end (round-4 regression: this used to fire
       // the session end after cycle 1 while the backend kept scanning cycles
       // 2+ independently, silently overwriting each cycle's images).
-      if (isContinuousRef.current) return;
+      if (sessionContinuousRef.current) return;
       if (!allDoneFiredRef.current) {
         allDoneFiredRef.current = true;
         dispatch({ type: 'SCAN_ENDED' });
@@ -536,7 +538,7 @@ export function useScanSession(
 
     const cleanupCycleComplete = gravi.onCycleComplete?.(
       (data: Record<string, unknown>) => {
-        if (!isContinuousRef.current) return;
+        if (!sessionContinuousRef.current) return;
         const cycle = typeof data?.cycle === 'number' ? data.cycle : null;
         if (cycle === null) return;
         // The final cycle's cycle-complete is immediately followed by
@@ -684,6 +686,12 @@ export function useScanSession(
             : resolution,
       };
 
+      // The main process records each session's own mode; the page's
+      // checkbox may not match it (it opens ticked, and can be changed).
+      sessionContinuousRef.current =
+        typeof status.isContinuous === 'boolean'
+          ? status.isContinuous
+          : isContinuous;
       jobTemplateRef.current = jobs;
       completedKeysRef.current = new Set(
         Object.keys(jobs).filter((k) => !(k in pendingJobs))
@@ -898,8 +906,8 @@ export function useScanSession(
         return;
       }
 
-      const intervalSeconds = Math.round(intervalMinutes * 60);
-      const durationSeconds = Math.round(durationMinutes * 60);
+      const intervalSeconds = Math.round((intervalMinutes ?? 0) * 60);
+      const durationSeconds = Math.round((durationMinutes ?? 0) * 60);
       const totalCycles = isContinuous
         ? intervalSeconds > 0
           ? Math.ceil(durationSeconds / intervalSeconds)
@@ -945,6 +953,7 @@ export function useScanSession(
         waveNumber,
         resolution,
       };
+      sessionContinuousRef.current = isContinuous;
       jobTemplateRef.current = jobs;
       completedKeysRef.current = new Set();
       allDoneFiredRef.current = false;

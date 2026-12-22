@@ -13,6 +13,7 @@ import type { UseScanSessionResult } from '../../hooks/useScanSession';
 import type { UseContinuousModeResult } from '../../hooks/useContinuousMode';
 import type { UseTestScanResult } from '../../hooks/useTestScan';
 import { CadenceWarningBanner } from './CadenceWarningBanner';
+import { MIN_SCAN_INTERVAL_MINUTES } from '../../../types/graviscan';
 
 export interface ScanControlSectionProps {
   scanSession: UseScanSessionResult;
@@ -22,6 +23,14 @@ export interface ScanControlSectionProps {
   anyPlateFilled: boolean;
   /** Why Start Scan can't be pressed yet (a scanner not ready), or null. */
   startBlockedReason: string | null;
+}
+
+/** Shown greyed out in the empty Duration field; never used as a value. */
+const SUGGESTED_DURATION_MINUTES = 60;
+
+/** An empty field is missing, not 0. */
+function minutesFrom(text: string): number | null {
+  return text.trim() === '' ? null : Number(text);
 }
 
 function formatOvertime(overtimeMs: number): string {
@@ -139,12 +148,15 @@ export function ScanControlSection({
         </div>
       )}
 
-      {continuousMode.isContinuous && (
-        <CadenceWarningBanner
-          cadenceContext={continuousMode.cadenceContext}
-          intervalMinutes={continuousMode.intervalMinutes}
-        />
-      )}
+      {/* Only once the timing is complete and valid. */}
+      {continuousMode.isContinuous &&
+        !intervalError &&
+        continuousMode.intervalMinutes !== null && (
+          <CadenceWarningBanner
+            cadenceContext={continuousMode.cadenceContext}
+            intervalMinutes={continuousMode.intervalMinutes}
+          />
+        )}
 
       {scanSession.isScanning && scanSession.totalCycles > 1 && (
         <div
@@ -189,9 +201,11 @@ export function ScanControlSection({
               Interval (minutes)
               <input
                 type="number"
-                value={continuousMode.intervalMinutes}
+                min={0}
+                placeholder={`e.g. ${MIN_SCAN_INTERVAL_MINUTES}`}
+                value={continuousMode.intervalMinutes ?? ''}
                 onChange={(e) =>
-                  continuousMode.setIntervalMinutes(Number(e.target.value))
+                  continuousMode.setIntervalMinutes(minutesFrom(e.target.value))
                 }
               />
             </label>
@@ -199,9 +213,11 @@ export function ScanControlSection({
               Duration (minutes)
               <input
                 type="number"
-                value={continuousMode.durationMinutes}
+                min={0}
+                placeholder={`e.g. ${SUGGESTED_DURATION_MINUTES}`}
+                value={continuousMode.durationMinutes ?? ''}
                 onChange={(e) =>
-                  continuousMode.setDurationMinutes(Number(e.target.value))
+                  continuousMode.setDurationMinutes(minutesFrom(e.target.value))
                 }
               />
             </label>
