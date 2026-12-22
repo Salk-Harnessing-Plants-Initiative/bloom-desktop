@@ -906,6 +906,8 @@ export interface GraviScanAPI {
         assignedPlateId: string;
       };
     }>;
+    /** False when the results were not saved (no experiment). */
+    saved?: boolean;
     error?: string;
   }>;
 
@@ -941,6 +943,7 @@ export interface GraviScanAPI {
         detectedPlateId: string | null;
       }>;
       swaps: Array<unknown>;
+      saved?: boolean;
     }) => void
   ) => () => void;
 

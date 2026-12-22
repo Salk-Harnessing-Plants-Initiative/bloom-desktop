@@ -608,6 +608,8 @@ const graviscanAPI = {
           assignedPlateId: string;
         };
       }>;
+      /** False when the results were not saved (no experiment). */
+      saved?: boolean;
       error?: string;
     }>,
 
@@ -656,6 +658,7 @@ const graviscanAPI = {
         detectedPlateId: string | null;
       }>;
       swaps: Array<unknown>;
+      saved?: boolean;
     }) => void
   ) => {
     const listener = (

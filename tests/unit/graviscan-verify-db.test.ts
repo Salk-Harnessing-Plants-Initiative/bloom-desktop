@@ -11,6 +11,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { createTestDatabase, type TestDatabase } from './helpers/test-database';
 import {
+  finishVerification,
   saveVerificationStatuses,
   type PlateCheckResult,
 } from '../../src/main/graviscan-verify';
@@ -211,5 +212,43 @@ describe('saveVerificationStatuses', () => {
       before.assignments.map((r) => r.plate_barcode)
     );
     expect(after.scans).toEqual(before.scans);
+  });
+});
+
+describe('finishVerification', () => {
+  // Plate_1 and Plate_2 were put in each other's slots. Detected ids come
+  // back lowercased, as the handler produces them.
+  const swappedPair = () => [
+    check('00', 'Plate_1', 'plate_2', 'incorrect'),
+    check('01', 'Plate_2', 'plate_1', 'incorrect'),
+  ];
+
+  it('reports a swap and saves it as swapped, without changing any barcode', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const before = await snapshot();
+
+    const outcome = await finishVerification(db, A, swappedPair());
+
+    expect(outcome.saved).toBe(true);
+    expect(outcome.swaps).toHaveLength(1);
+    expect(await statusOf(A, '00')).toBe('swapped');
+    expect(await statusOf(A, '01')).toBe('swapped');
+    const after = await snapshot();
+    expect(after.assignments.map((r) => r.plate_barcode)).toEqual(
+      before.assignments.map((r) => r.plate_barcode)
+    );
+    expect(after.scans).toEqual(before.scans);
+    expect(rowsOf(after, B)).toEqual(rowsOf(before, B));
+  });
+
+  it('still reports the swap when there is no experiment, and writes nothing', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const before = await snapshot();
+
+    const outcome = await finishVerification(db, undefined, swappedPair());
+
+    expect(outcome).toMatchObject({ saved: false });
+    expect(outcome.swaps).toHaveLength(1);
+    expect(await snapshot()).toEqual(before);
   });
 });

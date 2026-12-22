@@ -195,3 +195,39 @@ export async function saveVerificationStatuses(
   }
   return { saved: true, rowsChanged };
 }
+
+export interface VerificationOutcome {
+  swaps: DetectedSwap[];
+  /** False when there was no valid experiment, so nothing was written. */
+  saved: boolean;
+}
+
+/**
+ * The steps after the QR codes are read: find swapped plates, report them,
+ * and save each plate's status in the experiment being verified.
+ *
+ * A detected swap is reported, never corrected: no plate barcode is changed,
+ * on plate assignments or on scan records. The operator moves the plates back
+ * or changes the plate assignments by hand.
+ */
+export async function finishVerification(
+  db: Db,
+  experimentId: unknown,
+  results: PlateCheckResult[]
+): Promise<VerificationOutcome> {
+  const swaps = detectSwaps(results);
+  for (const { position1, position2 } of swaps) {
+    console.warn(
+      `[GraviScan:VERIFY] Plates look swapped (not corrected): ` +
+        `${position1.assignedPlateId} (${position1.scannerId}:${position1.plateIndex}) ↔ ` +
+        `${position2.assignedPlateId} (${position2.scannerId}:${position2.plateIndex})`
+    );
+  }
+  const { saved } = await saveVerificationStatuses(
+    db,
+    experimentId,
+    results,
+    swaps
+  );
+  return { swaps, saved };
+}

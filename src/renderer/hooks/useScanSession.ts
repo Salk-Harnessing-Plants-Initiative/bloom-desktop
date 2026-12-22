@@ -9,6 +9,7 @@ import type {
 } from '../../types/graviscan';
 import { useUploadStatus } from '../contexts/UploadStatusContext';
 import { useToast } from '../contexts/ToastContext';
+import { verificationToast } from '../utils/verificationToast';
 
 // ─── Local types ────────────────────────────────────────────
 
@@ -398,41 +399,9 @@ export function useScanSession({
         }
         setVerificationResults(newResults);
 
-        // Show toast based on results
-        const verifiedCount = result.results.filter(
-          (r: { status: string }) => r.status === 'verified'
-        ).length;
-        const unreadableCount = result.results.filter(
-          (r: { status: string }) => r.status === 'unreadable'
-        ).length;
-        const swapCount = result.swaps?.length || 0;
-
-        if (swapCount > 0) {
-          const swapDetails = result.swaps
-            .map(
-              (s: {
-                position1: { assignedPlateId: string };
-                position2: { assignedPlateId: string };
-              }) =>
-                `${s.position1.assignedPlateId} ↔ ${s.position2.assignedPlateId}`
-            )
-            .join(', ');
-          showToast({
-            type: 'warning',
-            message: `${swapCount} plate(s) swapped — corrected automatically (${swapDetails})`,
-            duration: 20000,
-          });
-        } else if (unreadableCount > 0) {
-          showToast({
-            type: 'error',
-            message: `${unreadableCount} plate(s) could not be verified — QR code unreadable`,
-          });
-        } else if (verifiedCount === result.results.length) {
-          showToast({
-            type: 'success',
-            message: 'All plates verified — correct positions',
-          });
-        }
+        // Show toast based on results. Swaps are reported, never corrected.
+        const toast = verificationToast(result);
+        if (toast) showToast(toast);
       }
 
       setVerificationStatus('complete');

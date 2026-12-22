@@ -31,9 +31,8 @@ import { uploadAllPendingScans } from './graviscan-upload';
 import { runBoxBackup } from './box-backup';
 import { readQrCodes } from './qr-reader';
 import {
-  detectSwaps,
+  finishVerification,
   plateCheckStatus,
-  saveVerificationStatuses,
   validExperimentId,
   type PlateCheckStatus,
 } from './graviscan-verify';
@@ -1226,89 +1225,14 @@ export function registerGraviscanHandlers(
           });
         }
 
-        // Detect swaps — two incorrect results where each detected the other's assigned plate_id
-        const swaps = detectSwaps(results);
-
-        // Perform database corrections for detected swaps
-        for (const swap of swaps) {
-          const { position1, position2 } = swap;
-          console.log(
-            `[GraviScan:VERIFY] Correcting swap: ${position1.assignedPlateId} ↔ ${position2.assignedPlateId}`
-          );
-
-          try {
-            // 1. Swap plate_barcode in GraviScanPlateAssignment
-            // Use a temp value to avoid unique constraint violations
-            await db.graviScanPlateAssignment.updateMany({
-              where: {
-                scanner_id: position1.scannerId,
-                plate_index: position1.plateIndex,
-              },
-              data: {
-                plate_barcode: position2.assignedPlateId,
-              },
-            });
-            await db.graviScanPlateAssignment.updateMany({
-              where: {
-                scanner_id: position2.scannerId,
-                plate_index: position2.plateIndex,
-              },
-              data: {
-                plate_barcode: position1.assignedPlateId,
-              },
-            });
-
-            // 2. Swap plate_barcode in GraviScan records (scan image records)
-            // Find the most recent scan records for each position
-            const scan1 = await db.graviScan.findFirst({
-              where: {
-                scanner_id: position1.scannerId,
-                plate_index: position1.plateIndex,
-                plate_barcode: position1.assignedPlateId,
-                deleted: false,
-              },
-              orderBy: { capture_date: 'desc' },
-            });
-
-            const scan2 = await db.graviScan.findFirst({
-              where: {
-                scanner_id: position2.scannerId,
-                plate_index: position2.plateIndex,
-                plate_barcode: position2.assignedPlateId,
-                deleted: false,
-              },
-              orderBy: { capture_date: 'desc' },
-            });
-
-            if (scan1) {
-              await db.graviScan.update({
-                where: { id: scan1.id },
-                data: { plate_barcode: position2.assignedPlateId },
-              });
-            }
-            if (scan2) {
-              await db.graviScan.update({
-                where: { id: scan2.id },
-                data: { plate_barcode: position1.assignedPlateId },
-              });
-            }
-
-            // 3. Log swap for audit trail
-            console.log(
-              `[GraviScan:VERIFY] Swap corrected: ` +
-                `${position1.assignedPlateId} (${position1.scannerId}:${position1.plateIndex}) ↔ ` +
-                `${position2.assignedPlateId} (${position2.scannerId}:${position2.plateIndex})`
-            );
-          } catch (swapErr) {
-            console.error(
-              '[GraviScan:VERIFY] Failed to correct swap:',
-              swapErr
-            );
-          }
-        }
-
-        // Update verification_status in DB
-        await saveVerificationStatuses(db, experimentId, results, swaps);
+        // Find swapped plates and save each plate's status in this
+        // experiment. Swaps are reported, never corrected: no plate barcode
+        // is changed.
+        const { swaps, saved } = await finishVerification(
+          db,
+          experimentId,
+          results
+        );
 
         const verified = results.filter((r) => r.status === 'verified').length;
         const unreadable = results.filter(
@@ -1328,9 +1252,10 @@ export function registerGraviscanHandlers(
         getMainWindow?.()?.webContents.send('graviscan:verify-complete', {
           results,
           swaps,
+          saved,
         });
 
-        return { success: true, results, swaps };
+        return { success: true, results, swaps, saved };
       } catch (error) {
         console.error('[GraviScan:VERIFY] Error:', error);
         return {
@@ -1338,6 +1263,7 @@ export function registerGraviscanHandlers(
           error: error instanceof Error ? error.message : 'Verification failed',
           results: [],
           swaps: [],
+          saved: false,
         };
       }
     }
