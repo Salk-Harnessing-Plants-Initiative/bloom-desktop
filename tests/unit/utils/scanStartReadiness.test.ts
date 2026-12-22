@@ -16,7 +16,7 @@ const scanner = (
   connectionStatus: 'ready' | 'starting' | 'error' | 'dead' | 'disconnected'
 ) => ({ scannerId, name: `Scanner ${scannerId}`, connectionStatus });
 
-describe('startBlockedReason (#159)', () => {
+describe('startBlockedReason (#159, #506)', () => {
   it('allows the start when every scanner with plates is ready', () => {
     expect(
       startBlockedReason([scanner('1', 'ready'), scanner('2', 'ready')], {
@@ -37,14 +37,20 @@ describe('startBlockedReason (#159)', () => {
     );
   });
 
+  // Start Scan starts a failed scanner again, as on the rig: pressing it
+  // is how operators retry one (#506 review, item 12).
   it.each(['error', 'dead'] as const)(
-    'names a scanner with plates in %s',
+    "doesn't block on a scanner with plates in %s: Start Scan retries it",
     (status) => {
       expect(
+        startBlockedReason([scanner('1', 'ready'), scanner('2', status)], {
+          '1': plates(true),
+          '2': plates(true),
+        })
+      ).toBeNull();
+      expect(
         startBlockedReason([scanner('1', status)], { '1': plates(true) })
-      ).toBe(
-        `Scanner 1 isn't ready (${status}). Reset USB or re-detect the scanners.`
-      );
+      ).toBeNull();
     }
   );
 
