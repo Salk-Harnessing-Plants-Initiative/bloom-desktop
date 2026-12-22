@@ -6,13 +6,7 @@
  * Integrates PlantBarcodeInput for barcode validation and autocomplete.
  */
 
-import {
-  useState,
-  useEffect,
-  useCallback,
-  useRef,
-  type ReactNode,
-} from 'react';
+import { useState, useEffect, useCallback, type ReactNode } from 'react';
 import { ExperimentChooser } from '../renderer/components/ExperimentChooser';
 import { PhenotyperChooser } from '../renderer/components/PhenotyperChooser';
 import { PlantBarcodeInput } from './PlantBarcodeInput';
@@ -31,8 +25,14 @@ export interface ScanMetadata {
 export interface MetadataFormProps {
   /** Current metadata values */
   values: ScanMetadata;
-  /** Callback when metadata changes */
-  onChange: (metadata: ScanMetadata) => void;
+  /**
+   * Callback when metadata changes: the new values, or an update applied to the
+   * latest values (used for fields filled in automatically, so they can't undo a
+   * change made since the last render).
+   */
+  onChange: (
+    metadata: ScanMetadata | ((latest: ScanMetadata) => ScanMetadata)
+  ) => void;
   /** Whether the form is disabled (e.g., during scanning) */
   disabled?: boolean;
   /** Validation errors for each field */
@@ -67,11 +67,6 @@ export function MetadataForm({
   const [experimentAccessionId, setExperimentAccessionId] = useState<
     string | null
   >(null);
-
-  // Ref to track latest values without causing re-renders
-  // This prevents infinite loops in callbacks that need current values
-  const valuesRef = useRef(values);
-  valuesRef.current = values;
 
   // Fetch experiment's accession when experiment changes
   useEffect(() => {
@@ -137,27 +132,29 @@ export function MetadataForm({
     [values, onChange]
   );
 
-  // Handle accession name found from barcode lookup
-  // Uses valuesRef to avoid infinite loop (values in deps would cause re-render cycle)
+  // The accession and the barcode check's change to the file's spelling are
+  // applied to the latest values, touching only their own field (#526).
   const handleAccessionNameFound = useCallback(
     (accessionName: string | null) => {
-      onChange({
-        ...valuesRef.current,
-        accessionName: accessionName || '',
-      });
+      const next = accessionName || '';
+      onChange((latest) =>
+        latest.accessionName === next
+          ? latest
+          : { ...latest, accessionName: next }
+      );
     },
     [onChange]
   );
 
-  // Handle barcode change
   const handleBarcodeChange = useCallback(
     (barcode: string) => {
-      onChange({
-        ...values,
-        plantQrCode: barcode,
-      });
+      onChange((latest) =>
+        latest.plantQrCode === barcode
+          ? latest
+          : { ...latest, plantQrCode: barcode }
+      );
     },
-    [values, onChange]
+    [onChange]
   );
 
   const inputClassName =
@@ -321,15 +318,11 @@ export function MetadataForm({
           id="accessionName"
           type="text"
           value={values.accessionName}
-          onChange={(e) => handleFieldChange('accessionName', e.target.value)}
           disabled={disabled}
           className={`${inputClassName} ${values.accessionName ? 'bg-green-50' : ''}`}
-          placeholder={
-            experimentAccessionId
-              ? 'Auto-populated from barcode'
-              : 'e.g., GT_ABC123'
-          }
-          readOnly={!!experimentAccessionId && !!values.accessionName}
+          placeholder="Filled in from the plant barcode"
+          // The accession only ever comes from the accepted barcode (#526).
+          readOnly
         />
         {errors.accessionName && (
           <p className={errorClassName}>{errors.accessionName}</p>

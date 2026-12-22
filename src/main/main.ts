@@ -37,9 +37,10 @@ import {
 import {
   CREDENTIALS_REQUIRED_MESSAGE,
   saveSubmittedConfig,
-  toRendererConfig,
   withResolvedPassword,
 } from './config-password';
+import { DatabaseConfigError } from './database-url';
+import { getRendererConfig, saveRefusedForUnreadableEnv } from './config-load';
 import {
   getPythonExecutablePath,
   validatePythonExecutable,
@@ -51,6 +52,7 @@ import {
   getDatabasePath,
 } from './database';
 import { registerDatabaseHandlers } from './database-handlers';
+import { resetStuckUploads } from './upload-status-recovery';
 import { registerScannerHandlers } from './scanner-handlers';
 import { createScanQuitGuard } from './scan-quit-guard';
 import { registerScanUploadAllHandlers } from './scan-upload-all-handlers';
@@ -60,6 +62,11 @@ import { fetchBloomSpecies, registerSpeciesHandlers } from './species-handlers';
 import { registerCylinderWaveHandlers } from './cylinder-wave-handlers';
 import { registerCylinderPlantHandlers } from './cylinder-plant-handlers';
 import { registerExperimentCameraSettingsHandlers } from './experiment-camera-settings-handlers';
+import { registerScanGroupsHandlers } from './scan-groups-handlers';
+import { registerExperimentRecencyHandlers } from './experiment-recency-handlers';
+import { registerExperimentAttachHandlers } from './experiment-attach-handlers';
+import { registerAccessionSearchHandlers } from './accession-search-handlers';
+import { registerAccessionMappingHandlers } from './accession-mapping-edit';
 import {
   loadEnvConfig,
   saveEnvConfig,
@@ -862,7 +869,7 @@ ipcMain.handle('scanner:get-scanner-id', (): string => {
  */
 ipcMain.handle('config:get', async () => {
   try {
-    return toRendererConfig(loadEnvConfig(ENV_PATH));
+    return getRendererConfig(ENV_PATH);
   } catch (error) {
     console.error('config:get error:', error);
     throw error;
@@ -875,6 +882,10 @@ ipcMain.handle('config:get', async () => {
  */
 ipcMain.handle('config:set', async (_event, submitted: MachineConfig) => {
   try {
+    // Never save over a .env that exists but can't be read (#532)
+    const refused = saveRefusedForUnreadableEnv(ENV_PATH);
+    if (refused) return refused;
+
     // Blank password keeps the stored one (#391)
     const result = saveSubmittedConfig(submitted, {
       load: () => loadEnvConfig(ENV_PATH),
@@ -1159,6 +1170,8 @@ app.on('ready', async () => {
   try {
     console.log('[Main] Initializing database...');
     await initializeDatabaseAsync();
+    // Before any upload can start: free frames an earlier run left at 'uploading'.
+    await resetStuckUploads(getDatabase());
     console.log('[Main] Database initialized, registering handlers...');
     registerDatabaseHandlers({
       markMetadataDeleted,
@@ -1167,6 +1180,11 @@ app.on('ready', async () => {
     registerCylinderWaveHandlers({ ipcMain, db: getDatabase() });
     registerCylinderPlantHandlers({ ipcMain, db: getDatabase() });
     registerExperimentCameraSettingsHandlers({ ipcMain, db: getDatabase() });
+    registerScanGroupsHandlers({ ipcMain, db: getDatabase() });
+    registerExperimentRecencyHandlers({ ipcMain, db: getDatabase() });
+    registerExperimentAttachHandlers({ ipcMain, db: getDatabase() });
+    registerAccessionSearchHandlers({ ipcMain, db: getDatabase() });
+    registerAccessionMappingHandlers({ ipcMain, db: getDatabase() });
     registerScanUploadAllHandlers({
       ipcMain,
       db: getDatabase(),
@@ -1218,6 +1236,17 @@ app.on('ready', async () => {
       errorStack
     );
     resolveAppReady({ success: false, error: errorMessage });
+
+    // A BLOOM_DATABASE_URL naming a missing file, or not a file: URL, stops the app
+    // rather than running on an empty or wrong database (#532).
+    if (error instanceof DatabaseConfigError) {
+      dialog.showErrorBox(
+        "Bloom Desktop can't start",
+        `${errorMessage}\n\nNo database was created, and the station's data wasn't changed. Check BLOOM_DATABASE_URL.`
+      );
+      app.quit();
+      return;
+    }
 
     // Send error to renderer so user can see it in DevTools
     if (mainWindow && !mainWindow.isDestroyed()) {

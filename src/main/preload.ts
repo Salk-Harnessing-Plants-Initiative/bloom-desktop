@@ -20,6 +20,7 @@ import {
 import type { MachineConfig } from './config-store';
 import type { SpeciesAPI } from '../types/species';
 import type { ConfirmCameraSettingsInput } from '../types/experiment-camera-settings';
+import type { ScanFilter } from '../types/scan-groups';
 // eslint-disable-next-line import/no-unresolved
 import { CameraSettings, CapturedImage } from '../types/camera';
 // eslint-disable-next-line import/no-unresolved
@@ -38,7 +39,6 @@ import type {
   ScanCreateData,
   PhenotyperCreateData,
   ScientistCreateData,
-  AccessionCreateData,
   ImageCreateData,
   ScanFilters,
   PaginatedScanFilters,
@@ -201,12 +201,21 @@ const scannerAPI: ScannerAPI = {
 const databaseAPI: DatabaseAPI = {
   experiments: {
     list: () => ipcRenderer.invoke('db:experiments:list'),
+    /** Each experiment's newest scan time, for the Experiments page's order. */
+    latestScans: () => ipcRenderer.invoke('db:experiments:latestScans'),
     get: (id: string) => ipcRenderer.invoke('db:experiments:get', id),
     create: (data: ExperimentCreateData) =>
       ipcRenderer.invoke('db:experiments:create', data),
     update: (id: string, data: ExperimentUpdateData) =>
       ipcRenderer.invoke('db:experiments:update', id, data),
     delete: (id: string) => ipcRenderer.invoke('db:experiments:delete', id),
+    /** What attaching a file would change: the current file and scanned plants it leaves out. */
+    checkAttachSwitch: (experimentId: string, accessionId: string) =>
+      ipcRenderer.invoke(
+        'db:experiments:checkAttachSwitch',
+        experimentId,
+        accessionId
+      ),
     attachAccession: (experimentId: string, accessionId: string) =>
       ipcRenderer.invoke(
         'db:experiments:attachAccession',
@@ -270,6 +279,15 @@ const databaseAPI: DatabaseAPI = {
   scans: {
     list: (filters?: ScanFilters | PaginatedScanFilters) =>
       ipcRenderer.invoke('db:scans:list', filters),
+    /** Export Scans: scan counts per experiment, without the scans (#436). */
+    experimentCounts: (filter?: ScanFilter) =>
+      ipcRenderer.invoke('db:scans:experimentCounts', filter),
+    /** Export Scans: the days one experiment has scans on, with counts. */
+    experimentDays: (experimentId: string, filter?: ScanFilter) =>
+      ipcRenderer.invoke('db:scans:experimentDays', experimentId, filter),
+    /** Export Scans: one experiment's scans on one local day (null: every day). */
+    dayScans: (experimentId: string, day: string | null, filter?: ScanFilter) =>
+      ipcRenderer.invoke('db:scans:dayScans', experimentId, day, filter),
     get: (id: string) => ipcRenderer.invoke('db:scans:get', id),
     create: (data: ScanCreateData) =>
       ipcRenderer.invoke('db:scans:create', data),
@@ -337,11 +355,14 @@ const databaseAPI: DatabaseAPI = {
   },
   accessions: {
     list: () => ipcRenderer.invoke('db:accessions:list'),
-    create: (data: AccessionCreateData) =>
-      ipcRenderer.invoke('db:accessions:create', data),
     createWithMappings: (
       accessionData: { name: string },
-      mappings: { plant_barcode: string; accession_name?: string }[]
+      /** `row`: the spreadsheet row, so a refusal can name it. */
+      mappings: {
+        plant_barcode: string;
+        accession_name?: string;
+        row?: number;
+      }[]
     ) =>
       ipcRenderer.invoke(
         'db:accessions:createWithMappings',
@@ -353,8 +374,13 @@ const databaseAPI: DatabaseAPI = {
     update: (id: string, data: { name: string }) =>
       ipcRenderer.invoke('db:accessions:update', id, data),
     delete: (id: string) => ipcRenderer.invoke('db:accessions:delete', id),
-    updateMapping: (mappingId: string, data: { accession_name: string }) =>
-      ipcRenderer.invoke('db:accessions:updateMapping', mappingId, data),
+    updateMapping: (
+      mappingId: string,
+      data: { plant_barcode?: string; accession_name?: string }
+    ) => ipcRenderer.invoke('db:accessions:updateMapping', mappingId, data),
+    /** Barcodes of this file already scanned (lowercase); their rows are locked. */
+    scannedBarcodes: (accessionId: string) =>
+      ipcRenderer.invoke('db:accessions:scannedBarcodes', accessionId),
     getPlantBarcodes: (accessionId: string) =>
       ipcRenderer.invoke('db:accessions:getPlantBarcodes', accessionId),
     getAccessionNameByBarcode: (plantBarcode: string, experimentId: string) =>
@@ -363,6 +389,8 @@ const databaseAPI: DatabaseAPI = {
         plantBarcode,
         experimentId
       ),
+    /** Accessions page: files with plants whose barcode or accession name matches. */
+    search: (text: string) => ipcRenderer.invoke('db:accessions:search', text),
   },
   images: {
     create: (data: ImageCreateData[]) =>

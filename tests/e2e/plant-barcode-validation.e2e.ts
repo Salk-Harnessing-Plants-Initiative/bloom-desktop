@@ -11,113 +11,60 @@
  * Related: Issue #74, openspec/changes/add-plant-barcode-validation/
  */
 
-import {
-  test,
-  expect,
-  _electron as electron,
-  ElectronApplication,
-  Page,
-} from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
 import * as path from 'path';
-import * as fs from 'fs';
-import { closeElectronApp } from './helpers/electron-cleanup';
-import { waitForAppReady } from './helpers/app-ready';
 import {
   createTestBloomConfig,
   cleanupTestBloomConfig,
 } from './helpers/bloom-config';
+import {
+  closeSharedApp,
+  launchSharedApp,
+  resetSharedApp,
+  SharedApp,
+} from './helpers/shared-app';
 import type { ElectronAPI } from '../../src/types/electron';
-import { resetTestDatabase } from './helpers/test-database';
-
-// Import electron path
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const electronPath: string = require('electron');
 
 // Type definition for window object with electron API
 interface WindowWithElectron extends Window {
   electron: ElectronAPI;
 }
 
-let electronApp: ElectronApplication;
+let app: SharedApp | undefined;
 let window: Page;
 let prisma: PrismaClient;
 
 // Test database path
 const TEST_DB_PATH = path.join(__dirname, 'plant-barcode-test.db');
-const TEST_DB_URL = `file:${TEST_DB_PATH}`;
 
 /**
- * Helper: Launch Electron app with test database
+ * Launch the app once for the whole file (see helpers/shared-app.ts). Every
+ * test seeds its own rows and works through IPC or the Capture Scan form; none
+ * starts a scan or needs a fresh main process.
  */
-async function launchElectronApp() {
-  const appRoot = path.join(__dirname, '../..');
-
-  const args = [path.join(appRoot, '.webpack/main/index.js')];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
-    args.push('--no-sandbox');
-  }
-
-  electronApp = await electron.launch({
-    executablePath: electronPath,
-    args,
-    cwd: appRoot,
-    env: {
-      ...process.env,
-      BLOOM_DATABASE_URL: TEST_DB_URL,
-      NODE_ENV: 'test',
-    } as Record<string, string>,
-  });
-
-  const windows = await electronApp.windows();
-  window = windows.find((w) => w.url().includes('localhost')) || windows[0];
-
-  await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
-  await waitForAppReady(window);
-}
-
-/**
- * Test setup: Create fresh database and launch app
- */
-test.beforeEach(async () => {
+test.beforeAll(async () => {
   // Create minimal ~/.bloom/.env to prevent Machine Config redirect
   createTestBloomConfig();
-
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  resetTestDatabase(TEST_DB_PATH);
-
-  prisma = new PrismaClient({
-    datasources: {
-      db: {
-        url: TEST_DB_URL,
-      },
-    },
-  });
-
-  await prisma.$connect();
-
-  await launchElectronApp();
+  app = await launchSharedApp({ dbPath: TEST_DB_PATH });
+  ({ window, prisma } = app);
 });
 
 /**
- * Test teardown: Clean up resources
+ * Before each test: empty the database, clear the session, reload the page.
  */
-test.afterEach(async () => {
-  if (prisma) {
-    await prisma.$disconnect();
-  }
+test.beforeEach(async () => {
+  if (!app) throw new Error('The app failed to launch in beforeAll');
+  await resetSharedApp(app);
+});
 
-  // Close Electron app and wait for process to fully terminate
-  await closeElectronApp(electronApp);
-
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  // Clean up test ~/.bloom/.env (restores original if there was one)
+/**
+ * After the file: close the app, delete the test database, and restore
+ * ~/.bloom/.env.
+ */
+test.afterAll(async () => {
+  await closeSharedApp(app);
+  app = undefined;
   cleanupTestBloomConfig();
 });
 
@@ -450,6 +397,45 @@ test.describe('UI: Plant Barcode Validation', () => {
     await expect(accessionInput).toHaveValue('AUTO_GENOTYPE_123', {
       timeout: 5000,
     });
+  });
+
+  test('takes the file spelling of a barcode typed in another case, and finds its accession (#526)', async () => {
+    const scientist = await prisma.scientist.create({
+      data: { name: 'Dr. Case', email: 'case@example.com' },
+    });
+    await prisma.phenotyper.create({
+      data: { name: 'Case Phenotyper', email: 'casepheno@example.com' },
+    });
+    const accession = await prisma.accessions.create({
+      data: {
+        name: 'Case Test Accession',
+        mappings: {
+          create: [{ plant_barcode: 'STL-004', accession_name: 'Col-0' }],
+        },
+      },
+    });
+    await prisma.experiment.create({
+      data: {
+        name: 'Case Test Experiment',
+        species: 'Arabidopsis',
+        scientist_id: scientist.id,
+        accession_id: accession.id,
+      },
+    });
+
+    await window.click('text=Capture Scan');
+    await window.waitForLoadState('networkidle');
+    await window.waitForSelector('.experiment-chooser');
+    await window.selectOption('.experiment-chooser', { index: 1 });
+    await window.selectOption('.phenotyper-chooser', { index: 1 });
+
+    const plantBarcodeInput = window.locator('#plantQrCode');
+    await plantBarcodeInput.fill('stl-004');
+
+    await expect(plantBarcodeInput).toHaveValue('STL-004', { timeout: 5000 });
+    const accessionInput = window.locator('#accessionName');
+    await expect(accessionInput).toHaveValue('Col-0', { timeout: 5000 });
+    await expect(accessionInput).toHaveAttribute('readonly', '');
   });
 });
 

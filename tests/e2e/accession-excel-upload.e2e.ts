@@ -20,40 +20,36 @@
  *
  * **Database Isolation:**
  * - Test database: tests/e2e/excel-upload-test.db
- * - Created fresh for each test via BLOOM_DATABASE_URL environment variable
+ * - Created once per file via BLOOM_DATABASE_URL environment variable, and
+ *   emptied before each test (the app is launched once and shared; see
+ *   helpers/shared-app.ts)
  *
  * Related: openspec/changes/add-accession-excel-upload/
  */
 
-import {
-  test,
-  expect,
-  _electron as electron,
-  ElectronApplication,
-  Page,
-} from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
 import * as path from 'path';
+import * as os from 'os';
+import * as XLSX from 'xlsx';
 import * as fs from 'fs';
-import { closeElectronApp } from './helpers/electron-cleanup';
-import { waitForAppReady } from './helpers/app-ready';
 import {
   createTestBloomConfig,
   cleanupTestBloomConfig,
 } from './helpers/bloom-config';
-import { resetTestDatabase } from './helpers/test-database';
+import {
+  closeSharedApp,
+  launchSharedApp,
+  resetSharedApp,
+  SharedApp,
+} from './helpers/shared-app';
 
-// Import electron path
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const electronPath: string = require('electron');
-
-let electronApp: ElectronApplication;
+let app: SharedApp | undefined;
 let window: Page;
 let prisma: PrismaClient;
 
 // Test database path
 const TEST_DB_PATH = path.join(__dirname, 'excel-upload-test.db');
-const TEST_DB_URL = `file:${TEST_DB_PATH}`;
 
 // Excel test fixtures
 const FIXTURES_DIR = path.join(__dirname, '../fixtures/excel');
@@ -75,64 +71,6 @@ const REAL_DATA_FILE = path.join(
 );
 
 /**
- * Helper: Launch Electron app with test database
- */
-async function launchElectronApp() {
-  const appRoot = path.join(__dirname, '../..');
-
-  // Build args for Electron
-  const args = [path.join(appRoot, '.webpack/main/index.js')];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
-    args.push('--no-sandbox');
-  }
-
-  // Launch Electron with test database URL
-  electronApp = await electron.launch({
-    executablePath: electronPath,
-    args,
-    cwd: appRoot,
-    env: {
-      ...process.env,
-      BLOOM_DATABASE_URL: TEST_DB_URL,
-      NODE_ENV: 'test',
-    } as Record<string, string>,
-  });
-
-  // TEMPORARY DIAGNOSTIC: pipe the launched instance's own main-process
-  // output to the CI log. Per-test Electron launches aren't captured
-  // anywhere today, so when waitForAppReady() times out below we have no
-  // visibility into whether app.on('ready') ever ran, or where it stalled.
-  // Remove once the E2E CI hang investigation (PR #290) is resolved.
-  electronApp.process().stdout?.on('data', (data) => {
-    console.log(`[electron-main stdout] ${data.toString().trimEnd()}`);
-  });
-  electronApp.process().stderr?.on('data', (data) => {
-    console.log(`[electron-main stderr] ${data.toString().trimEnd()}`);
-  });
-
-  // Get the main window - filter for localhost to avoid DevTools window
-  const windows = await electronApp.windows();
-  window = windows.find((w) => w.url().includes('localhost')) || windows[0];
-
-  // TEMPORARY DIAGNOSTIC: surface renderer-side crashes. A prior CI run
-  // showed the app becoming "ready" (main-process IPC resolves fine) while
-  // the page's DOM stayed completely empty (not even the Loading state) —
-  // consistent with the renderer bundle throwing at script-evaluation time,
-  // before React ever mounts. Remove once the E2E CI hang investigation
-  // (PR #290) is resolved.
-  window.on('pageerror', (err) => {
-    console.log(`[renderer pageerror] ${err.stack || err.message}`);
-  });
-  window.on('console', (msg) => {
-    console.log(`[renderer console:${msg.type()}] ${msg.text()}`);
-  });
-
-  // Wait for window to be ready
-  await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
-  await waitForAppReady(window);
-}
-
-/**
  * Helper: Navigate to Accessions page
  */
 async function navigateToAccessions() {
@@ -143,50 +81,32 @@ async function navigateToAccessions() {
 }
 
 /**
- * Test setup: Create fresh database and launch app
+ * Launch the app once for the whole file (see helpers/shared-app.ts). The
+ * Excel file is parsed in the page and the upload goes through database IPC;
+ * no test needs a fresh main process.
  */
-test.beforeEach(async () => {
+test.beforeAll(async () => {
   // Create minimal ~/.bloom/.env to prevent Machine Config redirect
   createTestBloomConfig();
-
-  // Clean up any existing test database
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  resetTestDatabase(TEST_DB_PATH, 'migrations');
-
-  // Create Prisma client for direct database access
-  prisma = new PrismaClient({
-    datasources: {
-      db: {
-        url: TEST_DB_URL,
-      },
-    },
-  });
-
-  // Launch Electron app
-  await launchElectronApp();
+  app = await launchSharedApp({ dbPath: TEST_DB_PATH, template: 'migrations' });
+  ({ window, prisma } = app);
 });
 
 /**
- * Test cleanup: Close app and disconnect database
+ * Before each test: empty the database, clear the session, reload the page.
  */
-test.afterEach(async () => {
-  // Close Electron app and wait for process to fully terminate
-  await closeElectronApp(electronApp);
+test.beforeEach(async () => {
+  if (!app) throw new Error('The app failed to launch in beforeAll');
+  await resetSharedApp(app);
+});
 
-  // Disconnect Prisma
-  if (prisma) {
-    await prisma.$disconnect();
-  }
-
-  // Clean up test database
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  // Clean up test ~/.bloom/.env (restores original if there was one)
+/**
+ * After the file: close the app, delete the test database, and restore
+ * ~/.bloom/.env.
+ */
+test.afterAll(async () => {
+  await closeSharedApp(app);
+  app = undefined;
   cleanupTestBloomConfig();
 });
 
@@ -516,7 +436,7 @@ test.describe('Column Highlighting', () => {
 // ============================================
 
 test.describe('Preview Table', () => {
-  test('should display preview table with first 20 rows', async () => {
+  test('should display preview table with every row', async () => {
     await navigateToAccessions();
 
     const fileInput = window.locator('input[type="file"]');
@@ -537,28 +457,6 @@ test.describe('Preview Table', () => {
     await expect(
       previewTable.locator('td:has-text("GT-A001")').first()
     ).toBeVisible();
-  });
-
-  test('should limit preview to 20 rows for large files', async () => {
-    await navigateToAccessions();
-
-    const fileInput = window.locator('input[type="file"]');
-    await fileInput.setInputFiles(LARGE_BATCH_FILE);
-
-    // Wait for parsing
-    await expect(
-      window.locator('[data-testid="plant-id-selector"]')
-    ).toBeVisible({ timeout: 5000 });
-
-    // Preview table should exist
-    const previewTable = window.locator('[data-testid="preview-table"]');
-    await expect(previewTable).toBeVisible();
-
-    // Should show first few rows
-    await expect(window.getByText('PLANT-0001')).toBeVisible();
-
-    // Should NOT show rows beyond 20 (large-batch has 250 rows)
-    await expect(window.getByText('PLANT-0025')).not.toBeVisible();
   });
 
   test('should handle empty cells gracefully', async () => {
@@ -584,6 +482,53 @@ test.describe('Preview Table', () => {
 // ============================================
 // Upload Processing Tests
 // ============================================
+
+test.describe('Upload Checks', () => {
+  test('should hold a barcode a scan could never match until it is fixed in the preview', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bloom-upload-check-'));
+    const file = path.join(dir, 'Fix_me.xlsx');
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.aoa_to_sheet([
+        ['Barcode', 'Line'],
+        ['STL-001', 'Col-0'],
+        ['STL 002', 'Ler'],
+      ]),
+      'Sheet1'
+    );
+    XLSX.writeFile(wb, file);
+
+    await navigateToAccessions();
+    await window.locator('input[type="file"]').setInputFiles(file);
+    await window
+      .locator('[data-testid="plant-id-selector"]')
+      .selectOption('Barcode');
+    await window
+      .locator('[data-testid="accession-selector"]')
+      .selectOption('Line');
+
+    const problems = window.locator('[data-testid="upload-problems"]');
+    await expect(problems).toContainText('Row 3');
+    const upload = window.locator('[data-testid="upload-button"]');
+    await expect(upload).toBeDisabled();
+
+    await window.locator('[data-testid="cell-3-barcode"]').click();
+    const input = window.getByRole('textbox', { name: 'Row 3 plant barcode' });
+    await input.fill('STL-002');
+    await input.press('Enter');
+    await expect(problems).toHaveCount(0);
+    await upload.click();
+    await expect(window.getByText(/done.*upload/i)).toBeVisible({
+      timeout: 10000,
+    });
+
+    const saved = await prisma.plantAccessionMappings.findMany({
+      orderBy: { plant_barcode: 'asc' },
+    });
+    expect(saved.map((m) => m.plant_barcode)).toEqual(['STL-001', 'STL-002']);
+  });
+});
 
 test.describe('Upload Processing', () => {
   test('should upload mappings and create accession', async () => {
@@ -658,7 +603,9 @@ test.describe('Upload Processing', () => {
     await navigateToAccessions();
 
     // Initially no accessions
-    await expect(window.getByText(/no accessions/i)).toBeVisible();
+    await expect(
+      window.getByText('No accession files yet. Upload one below.')
+    ).toBeVisible();
 
     const fileInput = window.locator('input[type="file"]');
     await fileInput.setInputFiles(SINGLE_SHEET_FILE);
@@ -802,6 +749,15 @@ test.describe('Error Handling', () => {
     // Should show error message (not crash)
     // Note: The actual error handling depends on implementation
     // This test verifies the app doesn't crash on database errors
+
+    // The app is shared with the next test, so let this upload finish before
+    // the next test empties the database (the app's own connection is still
+    // up, so the upload ends in "Done uploading!" or a failure message), and
+    // reconnect the shared client this test disconnected.
+    await expect(
+      window.getByText(/done uploading|failed/i).first()
+    ).toBeVisible({ timeout: 10000 });
+    await prisma.$connect();
   });
 });
 
@@ -911,7 +867,9 @@ test.describe('Real-World Data Upload', () => {
     await navigateToAccessions();
 
     // Initially no accessions
-    await expect(window.getByText(/no accessions/i)).toBeVisible();
+    await expect(
+      window.getByText('No accession files yet. Upload one below.')
+    ).toBeVisible();
 
     const fileInput = window.locator('input[type="file"]');
     await fileInput.setInputFiles(REAL_DATA_FILE);

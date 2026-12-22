@@ -118,6 +118,12 @@ export interface ScanResult {
   /** Database error message when db_saved is false */
   db_save_error?: string;
 
+  /**
+   * True when the scan wasn't saved because no frame images were found in its
+   * folder, rather than because the database refused it (#532).
+   */
+  db_save_no_images?: boolean;
+
   /** Error message if scan failed (undefined if successful) */
   error?: string;
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { ExperimentSearchSelect } from '../components/ExperimentSearchSelect';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type {
   ScanWithImageSummary,
   PaginatedScansResponse,
@@ -11,6 +12,10 @@ import { HoverLabel } from './components/HoverLabel';
 import { LazyThumbnail } from './components/LazyThumbnail';
 import { UploadAllBar } from './components/UploadAllBar';
 import { countUploadStatuses } from '../utils/upload-status';
+import {
+  isScanInBloom,
+  SCAN_IN_BLOOM_DELETE_MESSAGE,
+} from '../utils/scan-in-bloom';
 import { pathToFileUrl } from '../utils/file-url';
 import { isAbsolutePath } from '../utils/scan-path';
 import { useBloomConnected } from './hooks/useBloomConnected';
@@ -30,8 +35,12 @@ export function BrowseScans() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
-  // Filter state
-  const [experimentId, setExperimentId] = useState<string>('');
+  // Filter state; "?experiment=<id>" starts it on one experiment (linked from the
+  // Accessions page).
+  const [searchParams] = useSearchParams();
+  const [experimentId, setExperimentId] = useState<string>(
+    () => searchParams.get('experiment') ?? ''
+  );
   const [dateFrom, setDateFrom] = useState<string>('');
   const [dateTo, setDateTo] = useState<string>('');
 
@@ -195,6 +204,8 @@ export function BrowseScans() {
         fetchScans();
       } else {
         setError(result.error || 'Failed to upload scan');
+        // Some frames may have changed status even though the scan failed
+        fetchScans();
       }
     } catch (err) {
       console.error('Error uploading scan:', err);
@@ -244,6 +255,8 @@ export function BrowseScans() {
         fetchScans();
       } else {
         setError(result.error || 'Batch upload failed');
+        // The scans that did upload should show it
+        fetchScans();
       }
     } catch (err) {
       console.error('Error during batch upload:', err);
@@ -340,22 +353,19 @@ export function BrowseScans() {
             >
               Experiment
             </label>
-            <select
+            <ExperimentSearchSelect
               id="experiment-filter"
-              className="w-full p-2 rounded-md bg-white text-sm border border-gray-300 focus:outline-none focus:ring-2 focus:ring-lime-500"
+              experiments={experiments.map((exp) => ({
+                id: exp.id,
+                label: `${exp.species} - ${exp.name}`,
+              }))}
               value={experimentId}
-              onChange={(e) => {
-                setExperimentId(e.target.value);
+              onChange={(id) => {
+                setExperimentId(id);
                 setPage(1);
               }}
-            >
-              <option value="">All Experiments</option>
-              {experiments.map((exp) => (
-                <option key={exp.id} value={exp.id}>
-                  {exp.species} - {exp.name}
-                </option>
-              ))}
-            </select>
+              noneLabel="All Experiments"
+            />
           </div>
 
           {/* Date From Filter */}
@@ -555,6 +565,7 @@ export function BrowseScans() {
             <tbody className="divide-y divide-gray-100">
               {scans.map((scan) => {
                 const uploadStatus = getUploadStatus(scan.images);
+                const inBloom = isScanInBloom(scan.images);
                 const canUpload =
                   uploadStatus.text !== 'All uploaded' &&
                   uploadStatus.text !== 'No images';
@@ -695,11 +706,17 @@ export function BrowseScans() {
                           </button>
                         </HoverLabel>
                       )}
-                      <HoverLabel label="Delete scan">
+                      <HoverLabel
+                        label={
+                          inBloom ? SCAN_IN_BLOOM_DELETE_MESSAGE : 'Delete scan'
+                        }
+                        wrap={inBloom}
+                      >
                         <button
                           type="button"
                           onClick={() => handleDelete(scan)}
                           disabled={
+                            inBloom ||
                             deleteInProgress === scan.id ||
                             uploadInProgress === scan.id
                           }

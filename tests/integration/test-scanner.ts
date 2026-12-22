@@ -302,15 +302,13 @@ async function runTest(): Promise<void> {
     }
 
     const status3 = statusResult3.data as { position: number };
-    if (Math.abs(status3.position) > 1) {
-      // Should be back at home (0°), allow 1° tolerance
+    if (status3.position !== 0) {
+      // A full turn ends exactly at 0°: the position is counted in motor steps
       throw new Error(
-        `Scanner should be at home position, but is at ${status3.position}°`
+        `Scanner should be at 0° after a full turn, but is at ${status3.position}°`
       );
     }
-    console.log(
-      `[PASS] Scanner returned to home position: ${status3.position}°\n`
-    );
+    console.log(`[PASS] Scanner is at 0° after a full turn\n`);
 
     // Test 6: Cleanup scanner
     console.log('Test 6: Cleaning up scanner...');

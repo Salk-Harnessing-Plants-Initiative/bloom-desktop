@@ -6,16 +6,34 @@
  */
 
 import { ipcMain, BrowserWindow } from 'electron';
+import { accessionDeleteRefusal } from './accession-delete-guard';
+import { updateAccessionMapping } from './accession-mapping-edit';
+import {
+  checkAccessionUpload,
+  type UploadedMapping,
+} from './accession-upload-check';
 import { getDatabase } from './database';
 import { scanListWhere } from './scan-filters';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { PaginatedScanSummariesResponse } from '../types/database';
 import { ImageUploader, UploadResult } from './image-uploader';
+import {
+  scanUploadResponse,
+  batchUploadResponse,
+} from './scan-upload-response';
 import { resolveScanPath } from './scan-protocol';
 import { getScansDir } from './config-store';
 import * as fs from 'fs';
 import * as path from 'path';
 import { experimentCreateNameError } from './graviscan-experiment-name-guard';
+import {
+  createdAccessionId,
+  emptyAccessionError,
+} from './experiment-accession-rule';
+import {
+  isScanInBloom,
+  SCAN_IN_BLOOM_DELETE_MESSAGE,
+} from '../utils/scan-in-bloom';
 
 /** Largest page of full scans (with image rows) db:scans:list returns. */
 const MAX_PAGE_SIZE = 100;
@@ -1513,6 +1531,15 @@ export async function scansDelete(
   markMetadataDeleted: (outputDir: string) => void
 ): Promise<DatabaseResponse> {
   try {
+    // A scan already in Bloom is only marked deleted here, and Bloom keeps it (#555).
+    const frames = await db.image.findMany({
+      where: { scan_id: id },
+      select: { status: true },
+    });
+    if (isScanInBloom(frames)) {
+      return { success: false, error: SCAN_IN_BLOOM_DELETE_MESSAGE };
+    }
+
     const scan = await db.scan.update({
       where: { id },
       data: { deleted: true },
@@ -1689,6 +1716,12 @@ export function registerDatabaseHandlers(deps: {
       try {
         const nameError = experimentCreateNameError(data);
         if (nameError) return { success: false, error: nameError };
+        const accessionError = await emptyAccessionError(
+          db,
+          data.experiment_type,
+          createdAccessionId(data as Parameters<typeof createdAccessionId>[0])
+        );
+        if (accessionError) return { success: false, error: accessionError };
         const experiment = await db.experiment.create({ data });
         logDatabaseOperation(
           'CREATE',
@@ -1779,6 +1812,16 @@ export function registerDatabaseHandlers(deps: {
       accessionId: string
     ): Promise<DatabaseResponse> => {
       try {
+        const current = await db.experiment.findUnique({
+          where: { id: experimentId },
+          select: { experiment_type: true },
+        });
+        const accessionError = await emptyAccessionError(
+          db,
+          current?.experiment_type,
+          accessionId
+        );
+        if (accessionError) return { success: false, error: accessionError };
         const experiment = await db.experiment.update({
           where: { id: experimentId },
           data: { accession_id: accessionId },
@@ -1896,6 +1939,7 @@ export function registerDatabaseHandlers(deps: {
         include: {
           experiments: {
             select: {
+              id: true,
               name: true,
             },
           },
@@ -1913,54 +1957,35 @@ export function registerDatabaseHandlers(deps: {
   });
 
   ipcMain.handle(
-    'db:accessions:create',
-    async (
-      _event,
-      data: Prisma.AccessionsCreateInput
-    ): Promise<DatabaseResponse> => {
-      try {
-        const accession = await db.accessions.create({ data });
-        logDatabaseOperation(
-          'CREATE',
-          'Accession',
-          `id=${accession.id} name="${accession.name}"`
-        );
-        return { success: true, data: accession };
-      } catch (error) {
-        console.error('[DB] Failed to create accession:', error);
-        return {
-          success: false,
-          error: error instanceof Error ? error.message : 'Unknown error',
-        };
-      }
-    }
-  );
-
-  ipcMain.handle(
     'db:accessions:createWithMappings',
     async (
       _event,
       accessionData: { name: string },
-      mappings: { plant_barcode: string; accession_name?: string }[]
+      mappings: UploadedMapping[]
     ): Promise<DatabaseResponse> => {
       try {
+        // The upload's checks run again here, so nothing invalid is ever saved, and
+        // exactly the checked rows are saved.
+        const checked = await checkAccessionUpload(db, accessionData, mappings);
+        if ('error' in checked) return { success: false, error: checked.error };
+
         // Create accession with plant mappings in atomic transaction
         const result = await db.$transaction(async (tx) => {
           const accession = await tx.accessions.create({
-            data: { name: accessionData.name },
+            data: { name: checked.name },
           });
 
           // Process mappings in batches of 100
           const batchSize = 100;
           let totalCreated = 0;
 
-          for (let i = 0; i < mappings.length; i += batchSize) {
-            const batch = mappings.slice(i, i + batchSize);
+          for (let i = 0; i < checked.mappings.length; i += batchSize) {
+            const batch = checked.mappings.slice(i, i + batchSize);
             await tx.plantAccessionMappings.createMany({
               data: batch.map((m) => ({
                 accession_file_id: accession.id,
                 plant_barcode: m.plant_barcode,
-                accession_name: m.accession_name ?? null,
+                accession_name: m.accession_name,
               })),
             });
             totalCreated += batch.length;
@@ -2051,7 +2076,13 @@ export function registerDatabaseHandlers(deps: {
   ipcMain.handle(
     'db:accessions:delete',
     async (_event, id: string): Promise<DatabaseResponse> => {
+      if (typeof id !== 'string' || id === '') {
+        return { success: false, error: 'id must be a non-empty string' };
+      }
       try {
+        // A file whose experiments have scans stays, so they keep their plant list.
+        const refusal = await accessionDeleteRefusal(db, id);
+        if (refusal) return { success: false, error: refusal };
         // Delete in transaction (cascade will handle plant mappings)
         const result = await db.$transaction(async (tx) => {
           // First delete all plant mappings
@@ -2084,36 +2115,19 @@ export function registerDatabaseHandlers(deps: {
     'db:accessions:updateMapping',
     async (
       _event,
-      mappingId: string,
-      data: { accession_name: string }
+      mappingId: unknown,
+      data: unknown
     ): Promise<DatabaseResponse> => {
-      try {
-        if (!data.accession_name || data.accession_name.trim() === '') {
-          return {
-            success: false,
-            error: 'Accession name cannot be empty',
-          };
-        }
-
-        const mapping = await db.plantAccessionMappings.update({
-          where: { id: mappingId },
-          data: { accession_name: data.accession_name.trim() },
-        });
-
+      // A plant can change only until it's scanned; edits follow the upload rules.
+      const result = await updateAccessionMapping({ db }, mappingId, data);
+      if (result.success) {
         logDatabaseOperation(
           'UPDATE',
           'PlantAccessionMapping',
-          `id=${mappingId} accession_name="${data.accession_name}"`
+          `id=${String(mappingId)} plant_barcode="${result.data?.plant_barcode}" accession_name="${result.data?.accession_name}"`
         );
-
-        return { success: true, data: mapping };
-      } catch (error) {
-        console.error('[DB] Failed to update mapping:', error);
-        return {
-          success: false,
-          error: error instanceof Error ? error.message : 'Unknown error',
-        };
       }
+      return result;
     }
   );
 
@@ -2159,14 +2173,14 @@ export function registerDatabaseHandlers(deps: {
           return { success: true, data: null };
         }
 
-        // Find the mapping for this barcode in the experiment's accession
-        const mapping = await db.plantAccessionMappings.findFirst({
-          where: {
-            accession_file_id: experiment.accession_id,
-            plant_barcode: plantBarcode,
-          },
-          select: { accession_name: true },
-        });
+        // Case is ignored, as in Capture Scan's barcode check; an exact match wins (#526).
+        const [mapping] = await db.$queryRaw<
+          Array<{ accession_name: string | null }>
+        >`SELECT "accession_name" FROM "PlantAccessionMappings"
+          WHERE "accession_file_id" = ${experiment.accession_id}
+            AND lower("plant_barcode") = lower(${plantBarcode})
+          ORDER BY ("plant_barcode" = ${plantBarcode}) DESC
+          LIMIT 1`;
 
         return { success: true, data: mapping?.accession_name || null };
       } catch (error) {
@@ -2532,7 +2546,7 @@ export function registerDatabaseHandlers(deps: {
           'Scan',
           `id=${scanId} uploaded ${result.uploaded}/${result.total} images`
         );
-        return { success: true, data: result };
+        return scanUploadResponse(result);
       } catch (error) {
         console.error('[DB] Failed to upload scan:', error);
         return {
@@ -2564,7 +2578,7 @@ export function registerDatabaseHandlers(deps: {
           'Scan',
           `batch upload: ${scanIds.length} scans, ${totalUploaded}/${totalImages} images`
         );
-        return { success: true, data: results };
+        return batchUploadResponse(results);
       } catch (error) {
         console.error('[DB] Failed to batch upload scans:', error);
         return {

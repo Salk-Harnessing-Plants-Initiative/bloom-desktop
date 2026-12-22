@@ -543,11 +543,13 @@ window.electron.database.scientists.create(data: {
 window.electron.database.accessions.list()
 // Returns: DatabaseResponse<Accessions[]>
 
-// Create new accession
-window.electron.database.accessions.create(data: {
-  name: string
-})
-// Returns: DatabaseResponse<Accessions>
+// Create an accession file with its plants (the only way to create one; a file
+// with no plants is refused, #550)
+window.electron.database.accessions.createWithMappings(
+  accessionData: { name: string },
+  mappings: { plant_barcode: string; accession_name: string; row?: number }[]
+)
+// Returns: DatabaseResponse<Accessions & { mappingCount: number }>
 
 // Get plant barcodes for an accession
 window.electron.database.accessions.getPlantBarcodes(accessionId: string)
@@ -635,10 +637,11 @@ const scientist = await window.electron.database.scientists.create({
   email: 'john@example.com',
 });
 
-// Create accession
-const accession = await window.electron.database.accessions.create({
-  name: 'ACC001',
-});
+// Create accession file with its plants
+const accession = await window.electron.database.accessions.createWithMappings(
+  { name: 'ACC001.xlsx' },
+  [{ plant_barcode: 'PLANT-001', accession_name: 'Col-0' }]
+);
 
 // Create experiment with relations
 const experiment = await window.electron.database.experiments.create({

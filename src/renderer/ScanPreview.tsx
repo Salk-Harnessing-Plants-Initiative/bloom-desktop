@@ -3,6 +3,10 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { ScanWithRelations } from '../types/database';
 import { pathToFileUrl } from '../utils/file-url';
 import { isAbsolutePath } from '../utils/scan-path';
+import {
+  isScanInBloom,
+  SCAN_IN_BLOOM_DELETE_MESSAGE,
+} from '../utils/scan-in-bloom';
 import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { useBloomConnected } from './hooks/useBloomConnected';
 
@@ -165,6 +169,7 @@ export function ScanPreview() {
       const result = await window.electron.database.scans.upload(scanId);
       if (!result.success) {
         setUploadError(result.error || 'Upload failed');
+        fetchScan();
       } else {
         // Refresh scan data to show updated upload status
         fetchScan();
@@ -195,6 +200,9 @@ export function ScanPreview() {
       setIsDeleting(false);
     }
   };
+
+  // A scan already in Bloom can't be deleted here (#555).
+  const inBloom = scan ? isScanInBloom(scan.images) : false;
 
   // Calculate upload status for display
   const getUploadStatus = () => {
@@ -378,9 +386,9 @@ export function ScanPreview() {
               <button
                 type="button"
                 onClick={() => setShowDeleteConfirm(true)}
-                disabled={isUploading || isDeleting}
+                disabled={isUploading || isDeleting || inBloom}
                 className="px-3 py-1 text-sm border rounded-md bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                title="Delete scan"
+                title={inBloom ? SCAN_IN_BLOOM_DELETE_MESSAGE : 'Delete scan'}
               >
                 {isDeleting ? 'Deleting...' : 'Delete'}
               </button>

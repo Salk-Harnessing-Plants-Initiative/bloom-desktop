@@ -208,6 +208,29 @@ describe('CaptureScan scan outcome (#392)', () => {
     expect(screen.getByText(/✗ 72 frames/)).toBeInTheDocument();
   });
 
+  it('says no images were found, and lists 0 frames, for a scan with no images (#532)', async () => {
+    const onComplete = await startScan();
+
+    act(() => {
+      onComplete({
+        success: true,
+        frames_captured: 72,
+        output_path: OUTPUT_PATH,
+        db_saved: false,
+        db_save_error: `No images were found in ${OUTPUT_PATH}, so the scan was not saved.`,
+        db_save_no_images: true,
+      });
+    });
+
+    const warning = await screen.findByTestId('scan-not-saved-warning');
+    expect(warning).toHaveTextContent(
+      'No images were found for this scan, so it was not saved.'
+    );
+    expect(warning).not.toHaveTextContent(/NOT saved to the database/);
+    expect(screen.queryByText(SUCCESS_TEXT)).not.toBeInTheDocument();
+    expect(screen.getByText(/✗ 0 frames/)).toBeInTheDocument();
+  });
+
   it('keeps the warning until dismissed, and clears it when the next scan starts', async () => {
     const onComplete = await startScan();
     act(() => {
@@ -273,5 +296,127 @@ describe('CaptureScan scan outcome (#392)', () => {
     expect(
       screen.queryByTestId('scan-not-saved-warning')
     ).not.toBeInTheDocument();
+  });
+});
+
+describe('CaptureScan needs the plant accession (#526)', () => {
+  function renderAndType() {
+    render(
+      <MemoryRouter>
+        <CaptureScan />
+      </MemoryRouter>
+    );
+    return screen.findByTestId('plant-barcode-input');
+  }
+
+  it('keeps Start Scan disabled until the accession is found, and the Accession field is read-only', async () => {
+    let finish: (r: { success: boolean; data: string | null }) => void = () =>
+      undefined;
+    window.electron.database.accessions.getAccessionNameByBarcode = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    ) as typeof window.electron.database.accessions.getAccessionNameByBarcode;
+
+    const barcodeInput = await renderAndType();
+    await waitFor(
+      () =>
+        expect(
+          window.electron.database.accessions.getPlantBarcodes
+        ).toHaveBeenCalled(),
+      { timeout: START_ENABLED_TIMEOUT_MS }
+    );
+    fireEvent.change(barcodeInput, { target: { value: PLANT_BARCODE } });
+    await waitFor(
+      () =>
+        expect(
+          window.electron.database.accessions.getAccessionNameByBarcode
+        ).toHaveBeenCalled(),
+      { timeout: START_ENABLED_TIMEOUT_MS }
+    );
+    // Every other check has run, so only the pending accession holds Start Scan.
+    await waitFor(
+      () => {
+        expect(
+          window.electron.database.scans.checkDuplicate
+        ).toHaveBeenCalled();
+        expect(window.electron.camera.getStatus).toHaveBeenCalled();
+      },
+      { timeout: START_ENABLED_TIMEOUT_MS }
+    );
+    await act(async () => undefined);
+
+    const startButton = screen.getByRole('button', { name: 'Start Scan' });
+    expect(startButton).toBeDisabled();
+    expect(
+      screen.queryByTestId('duplicate-scan-warning')
+    ).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Accession')).toHaveAttribute('readonly');
+
+    await act(async () => finish({ success: true, data: 'Col-0' }));
+    await waitFor(() => expect(startButton).toBeEnabled(), {
+      timeout: START_ENABLED_TIMEOUT_MS,
+    });
+    expect(screen.getByLabelText('Accession')).toHaveValue('Col-0');
+  });
+
+  it('keeps Start Scan disabled, and says why, when the plant has no accession', async () => {
+    window.electron.database.accessions.getAccessionNameByBarcode = vi
+      .fn()
+      .mockResolvedValue({ success: true, data: null });
+
+    const barcodeInput = await renderAndType();
+    await waitFor(
+      () =>
+        expect(
+          window.electron.database.accessions.getPlantBarcodes
+        ).toHaveBeenCalled(),
+      { timeout: START_ENABLED_TIMEOUT_MS }
+    );
+    fireEvent.change(barcodeInput, { target: { value: PLANT_BARCODE } });
+
+    expect(
+      (
+        await screen.findAllByText(
+          /No accession for this plant in the accession file/,
+          undefined,
+          {
+            timeout: START_ENABLED_TIMEOUT_MS,
+          }
+        )
+      ).length
+    ).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Start Scan' })).toBeDisabled();
+  });
+
+  it("doesn't save the accession with the session, and starts with none", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const session = (global.window as any).electron.session;
+    session.get.mockResolvedValue({
+      phenotyperId: 'pheno-1',
+      experimentId: 'exp-1',
+      waveNumber: 1,
+      plantAgeDays: 14,
+      accessionName: 'Old-Accession',
+    });
+
+    const barcodeInput = await renderAndType();
+    await waitFor(() => expect(session.get).toHaveBeenCalled());
+    expect(screen.getByLabelText('Accession')).toHaveValue('');
+
+    fireEvent.change(barcodeInput, { target: { value: PLANT_BARCODE } });
+    await waitFor(
+      () => expect(screen.getByLabelText('Accession')).toHaveValue('Col-0'),
+      { timeout: START_ENABLED_TIMEOUT_MS }
+    );
+    // Past the session save's 300 ms debounce, with the accession filled in.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    expect(session.set).toHaveBeenCalled();
+    for (const [saved] of session.set.mock.calls) {
+      expect(saved.accessionName).toBeNull();
+    }
   });
 });

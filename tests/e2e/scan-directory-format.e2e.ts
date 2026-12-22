@@ -14,72 +14,36 @@
  *
  * **Database Isolation:**
  * - Test database: tests/e2e/scan-directory-format-test.db
- * - Created fresh for each test
+ * - The app is launched once for the file; every table is emptied before
+ *   each test (see helpers/shared-app.ts)
  *
  * Related: openspec/changes/update-scan-directory-format/
  */
 
-import {
-  test,
-  expect,
-  _electron as electron,
-  ElectronApplication,
-  Page,
-} from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
 import * as path from 'path';
-import * as fs from 'fs';
-import { closeElectronApp } from './helpers/electron-cleanup';
-import { waitForAppReady } from './helpers/app-ready';
 import {
   createTestBloomConfig,
   cleanupTestBloomConfig,
 } from './helpers/bloom-config';
-import { resetTestDatabase } from './helpers/test-database';
+import {
+  closeSharedApp,
+  launchSharedApp,
+  resetSharedApp,
+  SharedApp,
+} from './helpers/shared-app';
 
-// Import electron path
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const electronPath: string = require('electron');
-
-let electronApp: ElectronApplication;
+let app: SharedApp | undefined;
 let window: Page;
 let prisma: PrismaClient;
 
 // Test database path
 const TEST_DB_PATH = path.join(__dirname, 'scan-directory-format-test.db');
-const TEST_DB_URL = `file:${TEST_DB_PATH}`;
 
 // Test scans directory — use the fixtures directory as the "scans root"
 const FIXTURES_DIR = path.join(__dirname, '../fixtures');
 const TEST_SCANS_DIR = FIXTURES_DIR;
-
-/**
- * Helper: Launch Electron app with test database and custom scans dir
- */
-async function launchElectronApp() {
-  const appRoot = path.join(__dirname, '../..');
-
-  const args = [path.join(appRoot, '.webpack/main/index.js')];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
-    args.push('--no-sandbox');
-  }
-
-  electronApp = await electron.launch({
-    executablePath: electronPath,
-    args,
-    cwd: appRoot,
-    env: {
-      ...process.env,
-      BLOOM_DATABASE_URL: TEST_DB_URL,
-      NODE_ENV: 'test',
-    } as Record<string, string>,
-  });
-
-  const windows = await electronApp.windows();
-  window = windows.find((w) => w.url().includes('localhost')) || windows[0];
-  await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
-  await waitForAppReady(window);
-}
 
 /**
  * Helper: Create test scan with related data
@@ -150,46 +114,33 @@ async function createTestScan(overrides: {
 }
 
 /**
- * Test setup: Create fresh database and launch app
+ * Launch the app once for the whole file (see helpers/shared-app.ts). Every
+ * test seeds scans in the database and reads them back through the UI; none
+ * writes files or needs a fresh main process. The scans directory is the same
+ * for every test, so ~/.bloom/.env is written once, before the launch.
  */
-test.beforeEach(async () => {
+test.beforeAll(async () => {
   // Create ~/.bloom/.env with test scans directory pointing to fixtures
   createTestBloomConfig(TEST_SCANS_DIR);
-
-  // Clean up any existing test database
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  resetTestDatabase(TEST_DB_PATH);
-
-  prisma = new PrismaClient({
-    datasources: {
-      db: {
-        url: TEST_DB_URL,
-      },
-    },
-  });
-
-  await prisma.$connect();
-
-  await launchElectronApp();
+  app = await launchSharedApp({ dbPath: TEST_DB_PATH });
+  ({ window, prisma } = app);
 });
 
 /**
- * Test teardown: Close app and clean up database
+ * Before each test: empty the database, clear the session, reload the page.
  */
-test.afterEach(async () => {
-  if (prisma) {
-    await prisma.$disconnect();
-  }
+test.beforeEach(async () => {
+  if (!app) throw new Error('The app failed to launch in beforeAll');
+  await resetSharedApp(app);
+});
 
-  await closeElectronApp(electronApp);
-
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
+/**
+ * After the file: close the app, delete the test database, and restore
+ * ~/.bloom/.env.
+ */
+test.afterAll(async () => {
+  await closeSharedApp(app);
+  app = undefined;
   cleanupTestBloomConfig();
 });
 

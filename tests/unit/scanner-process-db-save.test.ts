@@ -208,6 +208,80 @@ describe('ScannerProcess — database save outcome (#392)', () => {
     expect(fake.saved.plantChanges).toEqual([]);
   });
 
+  it("doesn't save a scan whose folder is missing, and reports it as not saved (#532)", async () => {
+    mockScanCreate.mockResolvedValue({ id: 'scan-125' });
+    await scanner.initialize(buildSettings(outputDir, true));
+    // Python reports a folder that isn't there.
+    const missingDir = path.join(testDir, 'not-there');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (scanner as any).pythonProcess.sendCommand.mockResolvedValue({
+      success: true,
+      frames_captured: FRAMES,
+      output_path: missingDir,
+    });
+
+    const result = await scanner.scan();
+
+    expect(fs.existsSync(missingDir)).toBe(false);
+    expect(mockScanCreate).not.toHaveBeenCalled();
+    expect(result.db_saved).toBe(false);
+    expect(result.db_save_no_images).toBe(true);
+    expect(result.db_save_error).toBe(
+      `No images were found in ${missingDir}, so the scan was not saved.`
+    );
+    expect(result.scan_id).toBeUndefined();
+    expect(completeEvents[0].db_save_no_images).toBe(true);
+  });
+
+  it("doesn't save a scan whose folder holds no frame images, and marks its metadata.json failed (#532)", async () => {
+    mockScanCreate.mockResolvedValue({ id: 'scan-126' });
+    fs.rmSync(path.join(outputDir, '001.png'));
+    fs.writeFileSync(path.join(outputDir, 'notes.txt'), '');
+    await scanner.initialize(buildSettings(outputDir, true));
+
+    const result = await scanner.scan();
+
+    expect(mockScanCreate).not.toHaveBeenCalled();
+    expect(result.db_saved).toBe(false);
+    expect(result.db_save_no_images).toBe(true);
+    expect(result.db_save_error).toContain('No images were found');
+    const metadata = JSON.parse(
+      fs.readFileSync(path.join(outputDir, 'metadata.json'), 'utf-8')
+    );
+    expect(metadata).toMatchObject({
+      scan_failed: true,
+      scan_error: result.db_save_error,
+      frames_captured: 0,
+    });
+  });
+
+  it("doesn't mark metadata.json failed, or flag no images, when only the database save fails", async () => {
+    mockScanCreate.mockRejectedValue(new Error('database is locked'));
+    await scanner.initialize(buildSettings(outputDir, true));
+
+    const result = await scanner.scan();
+
+    expect(result.db_save_no_images).toBeUndefined();
+    const metadata = JSON.parse(
+      fs.readFileSync(path.join(outputDir, 'metadata.json'), 'utf-8')
+    );
+    expect(metadata.scan_failed).toBeUndefined();
+  });
+
+  it('saves every frame image found in the folder', async () => {
+    mockScanCreate.mockResolvedValue({ id: 'scan-127' });
+    fs.writeFileSync(path.join(outputDir, '002.png'), '');
+    await scanner.initialize(buildSettings(outputDir, true));
+
+    const result = await scanner.scan();
+
+    expect(result.db_saved).toBe(true);
+    const images = mockScanCreate.mock.calls[0][0].data.images.create;
+    expect(images.map((i: { frame_number: number }) => i.frame_number)).toEqual(
+      [1, 2]
+    );
+  });
+
   it('leaves db_saved undefined when no metadata was provided (no save attempted)', async () => {
     await scanner.initialize(buildSettings(outputDir, false));
 

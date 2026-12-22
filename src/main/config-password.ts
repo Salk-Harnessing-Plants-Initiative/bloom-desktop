@@ -53,6 +53,8 @@ export type PasswordResolution =
 export interface RendererConfigResponse {
   config: MachineConfig;
   hasCredentials: boolean;
+  /** Set when `.env` exists but can't be read; `config` is then the defaults (#532). */
+  loadError?: string;
 }
 
 /** Result of `config:set`. */

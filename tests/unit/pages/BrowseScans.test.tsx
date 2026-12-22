@@ -3,10 +3,17 @@
  * (add-cylinderscan-delete-upload-integrity, tasks.md 2.3/2.5/2.7).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router-dom';
 import { BrowseScans } from '../../../src/renderer/BrowseScans';
+import { SCAN_IN_BLOOM_DELETE_MESSAGE } from '../../../src/utils/scan-in-bloom';
 
 const baseScan = {
   id: 'scan-1',
@@ -90,9 +97,9 @@ beforeEach(() => {
   };
 });
 
-function renderPage() {
+function renderPage(url = '/browse-scans') {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[url]}>
       <BrowseScans />
     </MemoryRouter>
   );
@@ -110,6 +117,51 @@ describe('BrowseScans delete flow', () => {
     }
   });
 
+  it('disables Delete for a scan that is already in Bloom, and says why (#555)', async () => {
+    mockList.mockResolvedValue(
+      makeListResponse([
+        {
+          ...baseScan,
+          images: [
+            { id: 'img-1', status: 'uploaded', path: 'a.jpg', frame_number: 0 },
+            { id: 'img-2', status: 'pending', path: 'b.jpg', frame_number: 1 },
+          ],
+        },
+      ])
+    );
+    renderPage();
+    const del = await screen.findByRole('button', { name: 'Delete scan' });
+
+    expect(del).toBeDisabled();
+    const label = del.parentElement?.querySelector('[role="tooltip"]');
+    expect(label).toHaveTextContent(SCAN_IN_BLOOM_DELETE_MESSAGE);
+    // Delete sits in the last column of a table that hides overflow, so the long
+    // label lines up with the button's right edge instead of centring on it.
+    expect(label?.className).toContain('right-0');
+    expect(label?.className).not.toContain('-translate-x-1/2');
+  });
+
+  it('keeps Delete enabled for a scan whose frames are only pending or failed (#555)', async () => {
+    mockList.mockResolvedValue(
+      makeListResponse([
+        {
+          ...baseScan,
+          images: [
+            { id: 'img-1', status: 'failed', path: 'a.jpg', frame_number: 0 },
+            { id: 'img-2', status: 'pending', path: 'b.jpg', frame_number: 1 },
+          ],
+        },
+      ])
+    );
+    renderPage();
+    const del = await screen.findByRole('button', { name: 'Delete scan' });
+
+    expect(del).not.toBeDisabled();
+    const label = del.parentElement?.querySelector('[role="tooltip"]');
+    expect(label).toHaveTextContent('Delete scan');
+    expect(label?.className).toContain('-translate-x-1/2');
+  });
+
   it('sets the Delete button apart from View and Upload, behind a divider', async () => {
     renderPage();
     const del = await screen.findByRole('button', { name: 'Delete scan' });
@@ -117,6 +169,15 @@ describe('BrowseScans delete flow', () => {
     expect(del.className).toContain('ml-4');
     expect(del.className).toContain('border-l');
     expect(del.closest('td')?.className).toContain('gap-3');
+  });
+
+  it('starts filtered to the experiment in ?experiment=, as linked from Accessions', async () => {
+    renderPage('/browse-scans?experiment=exp-7');
+    await waitFor(() =>
+      expect(mockList).toHaveBeenCalledWith(
+        expect.objectContaining({ experimentId: 'exp-7' })
+      )
+    );
   });
 
   it('opens a confirmation modal instead of window.confirm when Delete is clicked', async () => {
@@ -544,6 +605,48 @@ describe('thumbnail column, rows off screen', () => {
 
     expect(await screen.findByTestId('thumbnail-loading')).toBeInTheDocument();
     expect(screen.queryByAltText(/thumbnail/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('BrowseScans experiment filter', () => {
+  it('can be searched by name, filters the table, and All Experiments clears it (#471)', async () => {
+    mockExperimentsList.mockResolvedValue({
+      success: true,
+      data: [
+        { id: 'kcs', name: 'KCS-drought-2026', species: 'Soybean' },
+        {
+          id: 'weep',
+          name: 'weep6-MBZ-Interaction-EXP1',
+          species: 'Arabidopsis',
+        },
+      ],
+    });
+    renderPage();
+    await screen.findByText('PLANT-001');
+    const filter = screen.getByRole('combobox', { name: 'Experiment' });
+
+    fireEvent.focus(filter);
+    fireEvent.change(filter, { target: { value: 'mbz' } });
+    // Only the experiment list's options (the page size is a select too).
+    expect(
+      within(screen.getByRole('listbox'))
+        .getAllByRole('option')
+        .map((o) => o.textContent)
+    ).toEqual(['All Experiments', 'Arabidopsis - weep6-MBZ-Interaction-EXP1']);
+    fireEvent.mouseDown(screen.getByRole('option', { name: /weep6/ }));
+    await waitFor(() =>
+      expect(mockList).toHaveBeenLastCalledWith(
+        expect.objectContaining({ experimentId: 'weep', page: 1 })
+      )
+    );
+
+    fireEvent.focus(filter);
+    fireEvent.mouseDown(
+      screen.getByRole('option', { name: 'All Experiments' })
+    );
+    await waitFor(() =>
+      expect(mockList.mock.lastCall[0]).not.toHaveProperty('experimentId')
+    );
   });
 });
 

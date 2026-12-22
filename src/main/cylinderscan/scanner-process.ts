@@ -15,7 +15,10 @@ import type {
   ScannerStatus,
   ScanProgress,
 } from '../../types/scanner';
-import { writeMetadataJson } from './scan-metadata-json';
+import {
+  markMetadataScanFailed,
+  writeMetadataJson,
+} from './scan-metadata-json';
 import {
   plantAgeError,
   plantForScan,
@@ -23,6 +26,37 @@ import {
 } from '../cylinder-plant-scan';
 import type { CylinderWaveDbLike } from '../cylinder-wave-db';
 import type { ImageStatus } from '../../types/database';
+
+/** A frame file Python saves: NNN.png, 1-indexed. */
+const FRAME_FILE_PATTERN = /^\d+\.png$/;
+
+/**
+ * Marks the scan's metadata.json as a failed scan, if one was written, with the frame
+ * files actually in the folder: Python's own count stays 0 if saving one frame fails,
+ * and it may still be saving after a timeout. A failure to mark it is only logged:
+ * users see the scan's own error.
+ */
+function markScanFailed(metadataDir: string | null, error: string): void {
+  if (!metadataDir) return;
+  try {
+    const framesCaptured = fs
+      .readdirSync(metadataDir)
+      .filter((file) => FRAME_FILE_PATTERN.test(file)).length;
+    markMetadataScanFailed(metadataDir, { error, framesCaptured });
+  } catch (error) {
+    console.error(
+      "[Scanner] Couldn't mark metadata.json as a failed scan:",
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+  }
+}
+
+/** The scan's folder holds no frame images: an empty scan isn't saved (#532). */
+class NoScanImagesError extends Error {
+  constructor(folder: string) {
+    super(`No images were found in ${folder}, so the scan was not saved.`);
+  }
+}
 
 /**
  * Scanner process manager for coordinated scanning operations.
@@ -119,7 +153,7 @@ export class ScannerProcess extends EventEmitter {
    * This executes the full scanning workflow:
    * 1. Home turntable to 0°
    * 2. For each frame: rotate, trigger the camera
-   * 3. Return to home position, and save the frames
+   * 3. Save the frames (the full turn ends at the start: no move after it)
    * 4. Save to database (if metadata provided)
    *
    * @returns Promise resolving to scan result (includes scan_id if saved to database)
@@ -129,12 +163,14 @@ export class ScannerProcess extends EventEmitter {
     this.progressEvents = [];
 
     // Write metadata.json BEFORE scan command so metadata travels with images
+    let metadataDir: string | null = null;
     if (this.currentSettings?.metadata && this.currentSettings?.output_path) {
       try {
         writeMetadataJson(
           this.currentSettings.output_path,
           this.currentSettings
         );
+        metadataDir = this.currentSettings.output_path;
         console.log(
           '[Scanner] metadata.json written to:',
           this.currentSettings.output_path
@@ -145,10 +181,21 @@ export class ScannerProcess extends EventEmitter {
       }
     }
 
-    const result = await this.pythonProcess.sendCommand({
-      command: 'scanner',
-      action: 'scan',
-    });
+    let result: ScanResult;
+    try {
+      result = await this.pythonProcess.sendCommand({
+        command: 'scanner',
+        action: 'scan',
+      });
+    } catch (error) {
+      // Python stopped, or the command timed out or failed: the scan didn't
+      // complete and isn't saved to the database (#287).
+      markScanFailed(
+        metadataDir,
+        error instanceof Error ? error.message : 'Unknown error'
+      );
+      throw error;
+    }
 
     if (result.success) {
       // Save to database if metadata was provided
@@ -159,12 +206,16 @@ export class ScannerProcess extends EventEmitter {
           result.db_saved = true;
           console.log('[Scanner] Scan saved to database:', scanId);
         } catch (error) {
-          // Images were captured, so the scan itself still succeeded, but
-          // report the failed save so the UI does not claim success (#392)
+          // Report the failed save so the UI does not claim success (#392)
           const message =
             error instanceof Error ? error.message : 'Unknown error';
           result.db_saved = false;
           result.db_save_error = message;
+          if (error instanceof NoScanImagesError) {
+            // No frames on disk: the scan failed, and its metadata.json says so (#532)
+            result.db_save_no_images = true;
+            markScanFailed(metadataDir, message);
+          }
           // Log the full error: Prisma's code/meta and the stack are what
           // diagnose a failed save on a station
           console.error('[Scanner] Failed to save scan to database:', error);
@@ -172,8 +223,9 @@ export class ScannerProcess extends EventEmitter {
       }
 
       this.emit('complete', result);
-    } else if (result.error) {
-      this.emit('error', result.error);
+    } else {
+      markScanFailed(metadataDir, result.error || 'Scan failed');
+      if (result.error) this.emit('error', result.error);
     }
 
     return result;
@@ -273,14 +325,17 @@ export class ScannerProcess extends EventEmitter {
         const frameMatch = file.match(/^(\d+)\.png$/);
         if (frameMatch) {
           const frameNumber = parseInt(frameMatch[1], 10);
-          const status: ImageStatus = 'pending';
           images.push({
             frame_number: frameNumber, // Already 1-indexed (pilot compatible)
             path: imagePath,
-            status,
+            status: 'pending',
           });
         }
       }
+    }
+
+    if (images.length === 0) {
+      throw new NoScanImagesError(scanResult.output_path);
     }
 
     // Get camera settings for database record

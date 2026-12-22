@@ -8,7 +8,7 @@
  * 1. Start Electron Forge dev server: `npm run start` (keep running in Terminal 1)
  * 2. Run E2E tests: `npm run test:e2e` (in Terminal 2)
  *
- * The Electron app loads the renderer from Electron Forge's dev server on port 9000.
+ * The Electron app loads the renderer from Electron Forge's dev server on port 3000.
  * The dev server MUST be running or the Electron window will be blank.
  *
  * **Test Focus:**
@@ -19,123 +19,62 @@
  *
  * **Database Isolation:**
  * - Test database: tests/e2e/experiments-ui-test.db
- * - Created fresh for each test via BLOOM_DATABASE_URL environment variable
+ * - Copied fresh from the template once per file and passed to the app via
+ *   BLOOM_DATABASE_URL; the app is launched once and every table is emptied
+ *   before each test
  *
  * Related: openspec/changes/add-experiments-management-ui/
  */
 
-import {
-  test,
-  expect,
-  _electron as electron,
-  ElectronApplication,
-  Page,
-} from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
 import * as path from 'path';
-import * as fs from 'fs';
-import { closeElectronApp } from './helpers/electron-cleanup';
-import { waitForAppReady } from './helpers/app-ready';
 import {
   createTestBloomConfig,
   cleanupTestBloomConfig,
 } from './helpers/bloom-config';
+import {
+  closeSharedApp,
+  launchSharedApp,
+  resetSharedApp,
+  SharedApp,
+} from './helpers/shared-app';
 import { SPECIES_LIST } from '../fixtures/experiments';
-import { resetTestDatabase } from './helpers/test-database';
 
-// Import electron path
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const electronPath: string = require('electron');
-
-let electronApp: ElectronApplication;
+let app: SharedApp | undefined;
 let window: Page;
 let prisma: PrismaClient;
 
 // Test database path for UI tests
 const TEST_DB_PATH = path.join(__dirname, 'experiments-ui-test.db');
-const TEST_DB_URL = `file:${TEST_DB_PATH}`;
 
 /**
- * Helper: Launch Electron app with test database
+ * Launch the app once for the whole file (see helpers/shared-app.ts). Every
+ * test here drives the Experiments and Capture Scan pages and reads the
+ * database; none needs a fresh main process.
  */
-async function launchElectronApp() {
-  const appRoot = path.join(__dirname, '../..');
-
-  // Build args for Electron
-  const args = [path.join(appRoot, '.webpack/main/index.js')];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
-    args.push('--no-sandbox');
-  }
-
-  // Launch Electron with test database URL
-  electronApp = await electron.launch({
-    executablePath: electronPath,
-    args,
-    cwd: appRoot,
-    env: {
-      ...process.env,
-      BLOOM_DATABASE_URL: TEST_DB_URL,
-      NODE_ENV: 'test',
-    } as Record<string, string>,
-  });
-
-  // Get the main window
-  const windows = await electronApp.windows();
-  window = windows.find((w) => w.url().includes('localhost')) || windows[0];
-
-  // Wait for window to be ready
-  await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
-  await waitForAppReady(window);
-}
-
-/**
- * Test setup: Create fresh database and launch app
- */
-test.beforeEach(async () => {
+test.beforeAll(async () => {
   // Create minimal ~/.bloom/.env to prevent Machine Config redirect
   createTestBloomConfig();
-
-  // Clean up any existing test database
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  // Create Prisma client for direct database access
-  resetTestDatabase(TEST_DB_PATH);
-
-  prisma = new PrismaClient({
-    datasources: {
-      db: {
-        url: TEST_DB_URL,
-      },
-    },
-  });
-
-  // Connect to database
-  await prisma.$connect();
-
-  // Launch Electron app
-  await launchElectronApp();
+  app = await launchSharedApp({ dbPath: TEST_DB_PATH });
+  ({ window, prisma } = app);
 });
 
 /**
- * Test teardown: Close app and clean up database
+ * Before each test: empty the database, clear the session, reload the page.
  */
-test.afterEach(async () => {
-  // Disconnect from database
-  if (prisma) {
-    await prisma.$disconnect();
-  }
+test.beforeEach(async () => {
+  if (!app) throw new Error('The app failed to launch in beforeAll');
+  await resetSharedApp(app);
+});
 
-  // Close Electron app and wait for process to fully terminate
-  await closeElectronApp(electronApp);
-
-  // Clean up test database
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  // Clean up test ~/.bloom/.env (restores original if there was one)
+/**
+ * After the file: close the app, delete the test database, and restore
+ * ~/.bloom/.env.
+ */
+test.afterAll(async () => {
+  await closeSharedApp(app);
+  app = undefined;
   cleanupTestBloomConfig();
 });
 
@@ -195,32 +134,52 @@ test.describe('Experiments Management', () => {
     ).toBeVisible();
   });
 
-  test('should display experiments sorted alphabetically by name', async () => {
-    // Create experiments in non-alphabetical order
+  test('should list unscanned experiments first, then the most recently scanned', async () => {
     await prisma.experiment.createMany({
       data: [
-        { name: 'Zinc Study', species: 'Wheat' },
-        { name: 'Alpha Test', species: 'Arabidopsis' },
-        { name: 'Maize Research', species: 'Maize' },
+        { id: 'exp-zinc', name: 'Zinc Study', species: 'Wheat' },
+        { id: 'exp-alpha', name: 'Alpha Test', species: 'Arabidopsis' },
+        { id: 'exp-maize', name: 'Maize Research', species: 'Maize' },
       ],
     });
+    const phenotyper = await prisma.phenotyper.create({
+      data: { name: 'Order Phenotyper', email: 'order@example.com' },
+    });
+    const scan = (experimentId: string, when: string) =>
+      prisma.scan.create({
+        data: {
+          experiment_id: experimentId,
+          phenotyper_id: phenotyper.id,
+          scanner_name: 'Scanner1',
+          plant_id: `PLANT-${experimentId}`,
+          path: `/test/scans/${experimentId}`,
+          capture_date: new Date(when),
+          num_frames: 72,
+          exposure_time: 100,
+          gain: 1.0,
+          brightness: 0.5,
+          contrast: 1.0,
+          gamma: 1.0,
+          seconds_per_rot: 7.0,
+          wave_number: 1,
+          plant_age_days: 14,
+        },
+      });
+    // Maize was scanned long ago, Zinc recently; Alpha not yet.
+    await scan('exp-maize', '2025-06-01T10:00:00Z');
+    await scan('exp-zinc', '2026-11-20T10:00:00Z');
 
-    // Navigate to Experiments page
     await window.click('text=Experiments');
-
-    // Wait for experiments to load (use list-specific locator)
     await expect(
       window.locator('ul.experiments-list').locator('text=Alpha Test')
     ).toBeVisible();
 
-    // Get list items and verify alphabetical order
     const listItems = await window
-      .locator('ul.experiments-list li')
+      .locator('ul.experiments-list > li')
       .allTextContents();
-
     expect(listItems[0]).toContain('Alpha Test');
-    expect(listItems[1]).toContain('Maize Research');
-    expect(listItems[2]).toContain('Zinc Study');
+    expect(listItems[1]).toContain('Zinc Study');
+    expect(listItems[2]).toContain('Maize Research');
   });
 
   test('should create experiment with all required fields', async () => {
@@ -229,7 +188,13 @@ test.describe('Experiments Management', () => {
       data: { name: 'Dr. Create Test', email: 'create@example.com' },
     });
     const accession = await prisma.accessions.create({
-      data: { name: 'Create Test Accession' },
+      data: {
+        name: 'Create Test Accession',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
+      },
     });
 
     // Navigate to Experiments page
@@ -255,7 +220,13 @@ test.describe('Experiments Management', () => {
   test('should prevent submission when scientist is not selected', async () => {
     // Create an accession (but no scientist selected)
     const accession = await prisma.accessions.create({
-      data: { name: 'Accession For Validation' },
+      data: {
+        name: 'Accession For Validation',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
+      },
     });
 
     // Also create a scientist so the dropdown has options
@@ -288,7 +259,13 @@ test.describe('Experiments Management', () => {
 
     // Also create an accession so the dropdown has options
     await prisma.accessions.create({
-      data: { name: 'Available Accession' },
+      data: {
+        name: 'Available Accession',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
+      },
     });
 
     // Navigate to Experiments page
@@ -315,7 +292,13 @@ test.describe('Experiments Management', () => {
     });
 
     const accession = await prisma.accessions.create({
-      data: { name: 'Test Accession File' },
+      data: {
+        name: 'Test Accession File',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
+      },
     });
 
     // Navigate to Experiments page
@@ -388,7 +371,13 @@ test.describe('Experiments Management', () => {
       data: { name: 'Dr. Loading Test', email: 'loading@example.com' },
     });
     const accession = await prisma.accessions.create({
-      data: { name: 'Loading Test Accession' },
+      data: {
+        name: 'Loading Test Accession',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
+      },
     });
 
     // Navigate to Experiments page
@@ -406,8 +395,11 @@ test.describe('Experiments Management', () => {
     await submitButton.click();
 
     // Verify experiment was created in the list
+    // Exact: the row also shows its accession file, "Loading Test Accession".
     await expect(
-      window.locator('ul.experiments-list').locator('text=Loading Test')
+      window
+        .locator('ul.experiments-list')
+        .getByText('Alfalfa - Loading Test (Dr. Loading Test)', { exact: true })
     ).toBeVisible();
   });
 });
@@ -420,7 +412,13 @@ test.describe('Attach Accession to Existing Experiment', () => {
     });
 
     const accession = await prisma.accessions.create({
-      data: { name: 'New Accession File' },
+      data: {
+        name: 'New Accession File',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
+      },
     });
 
     // Navigate to Experiments page
@@ -501,7 +499,13 @@ test.describe('Attach Accession to Existing Experiment', () => {
   test('should show accession dropdown with name and id', async () => {
     // Create accessions
     const accession = await prisma.accessions.create({
-      data: { name: 'Test Accession' },
+      data: {
+        name: 'Test Accession',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
+      },
     });
 
     // Navigate to Experiments page

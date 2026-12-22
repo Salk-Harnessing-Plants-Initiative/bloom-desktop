@@ -122,19 +122,61 @@ describe('MachineConfiguration Page', () => {
     });
   });
 
-  describe('Config load failure fallback', () => {
-    it('falls back to the hardcoded default bloom_api_url when config.get() rejects', async () => {
+  describe("Config that can't be read (#532)", () => {
+    const readableConfig = {
+      config: {
+        scanner_mode: 'cylinderscan',
+        scanner_name: 'PC2',
+        camera_ip_address: 'mock',
+        scans_dir: '/data/scans',
+        bloom_api_url: 'https://bloom.salk.edu/api',
+        bloom_scanner_username: '',
+        bloom_scanner_password: '',
+        bloom_anon_key: '',
+      },
+      hasCredentials: false,
+    };
+    const LOAD_ERROR =
+      "Couldn't read the machine configuration (/home/u/.bloom/.env): EACCES: permission denied";
+
+    it('shows the error and Retry, with no form or Save, when .env cannot be read', async () => {
+      mockConfigAPI.get.mockResolvedValue({
+        ...readableConfig,
+        loadError: LOAD_ERROR,
+      });
+
+      render(<MachineConfiguration />, { wrapper: MemoryRouter });
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(LOAD_ERROR);
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+      expect(screen.queryByLabelText(/Scanner Name/i)).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: /Save Configuration/i })
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows the form with the file's values after Retry once .env can be read", async () => {
+      mockConfigAPI.get
+        .mockResolvedValueOnce({ ...readableConfig, loadError: LOAD_ERROR })
+        .mockResolvedValueOnce(readableConfig);
+
+      render(<MachineConfiguration />, { wrapper: MemoryRouter });
+      fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+
+      expect(
+        await screen.findByDisplayValue('/data/scans')
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(mockConfigAPI.get).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows the error and Retry, not a defaults form, when config.get() rejects', async () => {
       mockConfigAPI.get.mockRejectedValue(new Error('IPC failure'));
 
       render(<MachineConfiguration />, { wrapper: MemoryRouter });
 
-      await waitFor(() => {
-        expect(screen.getByLabelText(/Scanner Name/i)).toBeInTheDocument();
-      });
-
-      expect(
-        screen.getByDisplayValue('https://bloom.salk.edu/api')
-      ).toBeInTheDocument();
+      expect(await screen.findByRole('alert')).toHaveTextContent('IPC failure');
+      expect(screen.queryByLabelText(/Scanner Name/i)).not.toBeInTheDocument();
     });
   });
 

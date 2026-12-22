@@ -115,6 +115,28 @@ describe('ScanNotSavedWarning', () => {
     ).not.toBeInTheDocument();
   });
 
+  it('says no images were found, not that they were captured, for a scan with none (#532)', () => {
+    const error = `No images were found in ${OUTPUT_PATH}, so the scan was not saved.`;
+    render(
+      <ScanNotSavedWarning
+        scan={{ outputPath: OUTPUT_PATH, error, noImages: true }}
+        onDismiss={vi.fn()}
+      />
+    );
+
+    const warning = screen.getByTestId('scan-not-saved-warning');
+    expect(warning).toHaveTextContent(
+      'No images were found for this scan, so it was not saved.'
+    );
+    expect(warning).toHaveTextContent(/Rescan this plant/);
+    expect(warning).not.toHaveTextContent(/images were captured/i);
+    expect(warning).not.toHaveTextContent(/Images on disk/);
+    expect(warning).not.toHaveTextContent(/Database error/);
+    expect(screen.getByTestId('scan-not-saved-path')).toHaveTextContent(
+      OUTPUT_PATH
+    );
+  });
+
   it('calls onDismiss when the close button is clicked', () => {
     const onDismiss = vi.fn();
     render(

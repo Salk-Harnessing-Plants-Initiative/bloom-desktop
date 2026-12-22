@@ -30,6 +30,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { closeElectronApp } from './helpers/electron-cleanup';
 import { waitForAppReady } from './helpers/app-ready';
+import { getMainWindow } from './helpers/main-window';
 import {
   createTestBloomConfig,
   cleanupTestBloomConfig,
@@ -76,8 +77,7 @@ test.describe('Machine Configuration — scanner_mode round-trip', () => {
       >,
     });
 
-    const windows = await electronApp.windows();
-    window = windows.find((w) => w.url().includes('localhost')) || windows[0];
+    window = await getMainWindow(electronApp);
     await window.waitForLoadState('domcontentloaded');
     await waitForAppReady(window);
   });
@@ -96,10 +96,19 @@ test.describe('Machine Configuration — scanner_mode round-trip', () => {
       process.platform === 'darwin'
         ? 'Meta+Shift+Comma'
         : 'Control+Shift+Comma';
-    await window.keyboard.press(shortcut);
-    await expect(
-      window.getByRole('heading', { name: 'Machine Configuration' })
-    ).toBeVisible({ timeout: 15000 });
+    // The shortcut's listener is added when Layout.tsx renders, which can come after
+    // waitForAppReady() on a slow runner (#547). Wait for the sidebar, and press again
+    // if the first press came before the listener (a press on the page itself is a no-op).
+    await expect(window.getByRole('navigation')).toBeVisible({
+      timeout: 15000,
+    });
+    const heading = window.getByRole('heading', {
+      name: 'Machine Configuration',
+    });
+    await expect(async () => {
+      await window.keyboard.press(shortcut);
+      await expect(heading).toBeVisible({ timeout: 2000 });
+    }).toPass({ timeout: 15000 });
 
     await expect(
       window.locator('input[name="scanner_mode"][value="cylinderscan"]')

@@ -1,34 +1,48 @@
 /**
- * AccessionFileUpload Component
- *
- * Provides drag-and-drop Excel file upload for bulk-creating plant-to-genotype
- * mappings. Features include:
- * - Drag-and-drop file upload (XLSX/XLS)
- * - File size validation (max 15MB)
- * - Sheet selection for multi-sheet files
- * - Column mapping (Plant ID + Genotype ID)
- * - Visual column highlighting (green/blue)
- * - Preview table (first 20 rows)
- * - Batch processing with progress indicator
+ * The accession file upload form: choose an Excel file, its sheet and the Plant ID and
+ * Accession columns, then fix any problems in the preview (pages of 100 rows, editable,
+ * rows deletable) before Upload sends the edited rows. Reading the file is in
+ * `utils/accession-workbook.ts`, saving it in `hooks/useAccessionUpload.ts`.
  */
 
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useMemo } from 'react';
 import * as XLSX from 'xlsx';
-
-const MAX_FILE_SIZE = 15 * 1024 * 1024; // 15MB
-const MAX_PREVIEW_ROWS = 20;
+import { AccessionColumnPickers } from './AccessionColumnPickers';
+import { AccessionUploadPreview } from './AccessionUploadPreview';
+import { AccessionUploadZone } from './AccessionUploadZone';
+import { useAccessionUpload } from '../hooks/useAccessionUpload';
+import {
+  excelFileProblem,
+  readSheet,
+  readWorkbook,
+  withCellEdited,
+} from '../utils/accession-workbook';
+import type { SheetRow } from '../../types/accession-upload';
+import {
+  fileNameProblem,
+  rowProblems,
+  type AccessionUploadRow,
+} from '../../utils/accession-file-rules';
 
 interface AccessionFileUploadProps {
   onUploadComplete: () => void;
+  /** Accession files already in the app; a new one can't repeat their names. */
+  existingNames?: readonly string[];
 }
+
+const NO_NAMES: readonly string[] = [];
 
 export function AccessionFileUpload({
   onUploadComplete,
+  existingNames = NO_NAMES,
 }: AccessionFileUploadProps) {
   // File state
   const [fileName, setFileName] = useState<string | null>(null);
+  // The name the file is saved under; starts as the file's name, can be fixed here.
+  const [uploadName, setUploadName] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
 
   // Workbook state
   const workbookRef = useRef<XLSX.WorkBook | null>(null);
@@ -37,27 +51,56 @@ export function AccessionFileUpload({
 
   // Column state
   const [columns, setColumns] = useState<string[]>([]);
-  const [data, setData] = useState<string[][]>([]);
+  const [data, setData] = useState<SheetRow[]>([]);
   const [selectedPlantId, setSelectedPlantId] = useState<string | null>(null);
   const [selectedAccessionCol, setSelectedAccessionCol] = useState<
     string | null
   >(null);
 
-  // Upload state
-  const [isUploading, setIsUploading] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const isUploadDisabled = !selectedPlantId || !selectedAccessionCol;
-  const hasFile = fileName !== null;
-  const hasMultipleSheets = sheetNames.length > 1;
+  const plantIdIndex = selectedPlantId ? columns.indexOf(selectedPlantId) : -1;
+  const accessionIndex = selectedAccessionCol
+    ? columns.indexOf(selectedAccessionCol)
+    : -1;
+  const sameColumn =
+    selectedPlantId !== null && selectedPlantId === selectedAccessionCol;
+  const columnsChosen =
+    plantIdIndex !== -1 && accessionIndex !== -1 && !sameColumn;
 
-  /**
-   * Reset all state
-   */
-  const resetForm = useCallback(() => {
+  // The rows as they'll be uploaded, numbered as the spreadsheet shows them.
+  const rows = useMemo<AccessionUploadRow[]>(
+    () =>
+      columnsChosen
+        ? data.map(({ row, cells }) => ({
+            row,
+            plant_barcode: cells[plantIdIndex] ?? '',
+            accession_name: cells[accessionIndex] ?? '',
+          }))
+        : [],
+    [columnsChosen, data, plantIdIndex, accessionIndex]
+  );
+  // Checked apart, so typing in the file name doesn't check every row again.
+  const nameProblem = useMemo(
+    () => fileNameProblem(uploadName, existingNames),
+    [uploadName, existingNames]
+  );
+  const rowProblemList = useMemo(() => rowProblems(rows), [rows]);
+  const problems = useMemo(
+    () =>
+      columnsChosen
+        ? [...(nameProblem ? [nameProblem] : []), ...rowProblemList]
+        : [],
+    [columnsChosen, nameProblem, rowProblemList]
+  );
+
+  const isUploadDisabled = !columnsChosen || problems.length > 0;
+  const hasFile = fileName !== null;
+
+  /** Clears the file and everything read from it. */
+  const clearFile = useCallback(() => {
     setFileName(null);
+    setUploadName('');
     setLoading(false);
     setError(null);
     workbookRef.current = null;
@@ -67,434 +110,171 @@ export function AccessionFileUpload({
     setData([]);
     setSelectedPlantId(null);
     setSelectedAccessionCol(null);
-    setIsUploading(false);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
   }, []);
 
-  /**
-   * Parse sheet data
-   */
-  const parseSheet = useCallback(
+  const handleSaved = useCallback(() => {
+    clearFile();
+    onUploadComplete();
+  }, [clearFile, onUploadComplete]);
+
+  const { isUploading, locked, upload, resetUpload } = useAccessionUpload({
+    rows,
+    uploadName,
+    canUpload: !isUploadDisabled,
+    setError,
+    setMessage,
+    onSaved: handleSaved,
+  });
+
+  /** Cancel: start again, with no message left from a refused upload. */
+  const handleCancel = useCallback(() => {
+    resetUpload();
+    clearFile();
+    setMessage(null);
+  }, [resetUpload, clearFile]);
+
+  /** Shows a sheet's columns and rows, with no columns chosen yet. */
+  const showSheet = useCallback(
     (workbook: XLSX.WorkBook, sheetName: string) => {
-      const ws = workbook.Sheets[sheetName];
-      const jsonData = XLSX.utils.sheet_to_json<string[]>(ws, { header: 1 });
-
-      if (jsonData.length === 0) {
-        setColumns([]);
-        setData([]);
-        return;
-      }
-
-      // First row is headers
-      const headers = (jsonData[0] || []).map((h) => String(h ?? ''));
-      setColumns(headers);
-
-      // Data rows (limit to MAX_PREVIEW_ROWS for preview)
-      const rows = jsonData
-        .slice(1, MAX_PREVIEW_ROWS + 1)
-        .map((row) => (row || []).map((cell) => String(cell ?? '')));
-      setData(rows);
-
-      // Reset column selections when sheet changes
+      const sheet = readSheet(workbook, sheetName);
+      setColumns(sheet.columns);
+      setData(sheet.data);
       setSelectedPlantId(null);
       setSelectedAccessionCol(null);
     },
     []
   );
 
-  /**
-   * Handle file selection
-   */
   const handleFileChange = useCallback(
-    (file: File | null) => {
+    async (file: File | null) => {
       setError(null);
       setMessage(null);
-
       if (!file) return;
-
-      // Validate file type
-      const validTypes = [
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'application/vnd.ms-excel',
-      ];
-      const validExtensions = ['.xlsx', '.xls'];
-      const hasValidExtension = validExtensions.some((ext) =>
-        file.name.toLowerCase().endsWith(ext)
-      );
-
-      if (!validTypes.includes(file.type) && !hasValidExtension) {
-        setError('Only Excel files (.xlsx, .xls) are accepted');
-        return;
-      }
-
-      // Validate file size
-      if (file.size > MAX_FILE_SIZE) {
-        setError(
-          'File size exceeds 15MB. Please split into smaller files and upload separately.'
-        );
+      const problem = excelFileProblem(file);
+      if (problem) {
+        setError(problem);
         return;
       }
 
       setLoading(true);
       setFileName(file.name);
-
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        try {
-          const arrayBuffer = e.target?.result as ArrayBuffer;
-          const workbook = XLSX.read(arrayBuffer, { type: 'array' });
-
-          workbookRef.current = workbook;
-          setSheetNames(workbook.SheetNames);
-
-          // Select first sheet by default
-          const defaultSheet = workbook.SheetNames[0];
-          setSelectedSheet(defaultSheet);
-          parseSheet(workbook, defaultSheet);
-        } catch (err) {
-          setError('Failed to parse Excel file. Please check the file format.');
-          console.error('Excel parsing error:', err);
-        } finally {
-          setLoading(false);
-        }
-      };
-
-      reader.onerror = () => {
-        setError('Failed to read file');
-        setLoading(false);
-      };
-
-      reader.readAsArrayBuffer(file);
+      setUploadName(file.name);
+      const read = await readWorkbook(file);
+      setLoading(false);
+      if ('error' in read) {
+        setError(read.error);
+        return;
+      }
+      workbookRef.current = read.workbook;
+      setSheetNames(read.workbook.SheetNames);
+      // Show the first sheet
+      const firstSheet = read.workbook.SheetNames[0];
+      setSelectedSheet(firstSheet);
+      showSheet(read.workbook, firstSheet);
     },
-    [parseSheet]
+    [showSheet]
   );
 
-  /**
-   * Handle sheet selection change
-   */
   const handleSheetChange = useCallback(
     (sheetName: string) => {
       setSelectedSheet(sheetName);
-      if (workbookRef.current) {
-        parseSheet(workbookRef.current, sheetName);
-      }
+      if (workbookRef.current) showSheet(workbookRef.current, sheetName);
     },
-    [parseSheet]
+    [showSheet]
   );
 
-  /**
-   * Handle upload
-   */
-  const handleUpload = useCallback(async () => {
-    if (
-      !selectedPlantId ||
-      !selectedAccessionCol ||
-      !workbookRef.current ||
-      !selectedSheet
-    ) {
-      return;
-    }
+  /** An edit in the preview; it changes only what is uploaded. */
+  const handleEditCell = useCallback(
+    (row: number, colIndex: number, value: string) =>
+      setData((prev) => withCellEdited(prev, row, colIndex, value)),
+    []
+  );
 
-    setIsUploading(true);
-    setMessage('Uploading...');
-    setError(null);
-
-    try {
-      // Get all rows from the selected sheet
-      const ws = workbookRef.current.Sheets[selectedSheet];
-      const allData = XLSX.utils.sheet_to_json<string[]>(ws, { header: 1 });
-
-      if (allData.length <= 1) {
-        setError('No data rows found in the file');
-        setIsUploading(false);
-        return;
-      }
-
-      const headers = allData[0] || [];
-      const plantIdIndex = headers.indexOf(selectedPlantId);
-      const accessionNameIndex = headers.indexOf(selectedAccessionCol);
-
-      if (plantIdIndex === -1 || accessionNameIndex === -1) {
-        setError('Selected columns not found');
-        setIsUploading(false);
-        return;
-      }
-
-      // Build mappings array (skip header row)
-      const mappings: { plant_barcode: string; accession_name: string }[] = [];
-      for (let i = 1; i < allData.length; i++) {
-        const row = allData[i] || [];
-        const plantBarcode = String(row[plantIdIndex] ?? '').trim();
-        const accessionName = String(row[accessionNameIndex] ?? '').trim();
-
-        // Skip rows with empty plant barcode or accession name
-        if (plantBarcode && accessionName) {
-          mappings.push({
-            plant_barcode: plantBarcode,
-            accession_name: accessionName,
-          });
-        }
-      }
-
-      if (mappings.length === 0) {
-        setError('No valid mappings found in the file');
-        setIsUploading(false);
-        return;
-      }
-
-      // Call IPC to create accession with mappings
-      const result =
-        await window.electron.database.accessions.createWithMappings(
-          { name: fileName || 'Uploaded Accession' },
-          mappings
-        );
-
-      if (result.success) {
-        setMessage('Done uploading!');
-        // Reset form after brief delay to show success message
-        setTimeout(() => {
-          resetForm();
-          onUploadComplete();
-        }, 1500);
-      } else {
-        setError(result.error || 'Upload failed');
-      }
-    } catch (err) {
-      setError('Upload failed. Please try again.');
-      console.error('Upload error:', err);
-    } finally {
-      setIsUploading(false);
-    }
-  }, [
-    selectedPlantId,
-    selectedAccessionCol,
-    selectedSheet,
-    fileName,
-    resetForm,
-    onUploadComplete,
-  ]);
-
-  /**
-   * Get column highlight class
-   */
-  const getColumnClass = (columnName: string): string => {
-    if (columnName === selectedPlantId) {
-      return 'bg-green-200';
-    }
-    if (columnName === selectedAccessionCol) {
-      return 'bg-lime-200';
-    }
-    return '';
-  };
-
-  /**
-   * Get column label
-   */
-  const getColumnLabel = (columnName: string): string | null => {
-    if (columnName === selectedPlantId) {
-      return '🌱 Plant ID';
-    }
-    if (columnName === selectedAccessionCol) {
-      return '🏷️ Accession';
-    }
-    return null;
-  };
+  /** Rows deleted in the preview are left out of the upload; the file is unchanged. */
+  const handleDeleteRows = useCallback((rowsToDelete: number[]) => {
+    const gone = new Set(rowsToDelete);
+    setData((prev) => prev.filter((r) => !gone.has(r.row)));
+  }, []);
 
   return (
-    <div className="mt-8 space-y-4">
-      {/* Upload Zone */}
-      <div
-        data-testid="excel-upload-zone"
-        className="p-6 border-2 border-dashed border-gray-300 rounded-lg bg-gray-50 hover:border-gray-400 transition-colors"
-      >
-        <div className="text-center">
-          <p className="text-sm text-gray-600 font-medium mb-2">
-            Upload Excel File
-          </p>
-          <p className="text-xs text-gray-500 mb-4">
-            Drag and drop or click to select XLSX/XLS files (max 15MB)
-          </p>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            data-testid="file-input"
-            accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-            onChange={(e) => handleFileChange(e.target.files?.[0] || null)}
-            className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-medium file:bg-lime-50 file:text-lime-700 hover:file:bg-lime-100 cursor-pointer"
-          />
-        </div>
-      </div>
-
-      {/* Loading State */}
-      {loading && (
-        <div className="flex items-center justify-center py-4">
-          <svg
-            className="animate-spin h-5 w-5 text-gray-600 mr-2"
-            viewBox="0 0 24 24"
-          >
-            <circle
-              className="opacity-25"
-              cx="12"
-              cy="12"
-              r="10"
-              stroke="currentColor"
-              strokeWidth="4"
-              fill="none"
-            />
-            <path
-              className="opacity-75"
-              fill="currentColor"
-              d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-            />
-          </svg>
-          <span className="text-sm text-gray-600">Loading file...</span>
-        </div>
-      )}
-
-      {/* Error Message */}
-      {error && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded-md">
-          <p className="text-sm text-red-600">{error}</p>
-        </div>
-      )}
-
-      {/* Success/Status Message */}
-      {message && !error && (
-        <div className="p-3 bg-green-50 border border-green-200 rounded-md">
-          <p className="text-sm text-green-600">{message}</p>
-        </div>
-      )}
+    <div className="space-y-4">
+      <AccessionUploadZone
+        fileInputRef={fileInputRef}
+        onFile={handleFileChange}
+        disabled={locked}
+        loading={loading}
+        error={error}
+        message={message}
+      />
 
       {/* File Info and Controls */}
-      {hasFile && !loading && columns.length > 0 && (
+      {hasFile && !loading && sheetNames.length > 0 && (
         <div className="space-y-4 p-4 border border-gray-200 rounded-lg bg-white">
-          {/* File Name */}
-          <div className="text-sm font-medium text-gray-700">{fileName}</div>
+          {/* File name: the name it's saved under, editable */}
+          <label className="flex flex-wrap items-center gap-2 text-xs font-medium text-gray-700">
+            File name:
+            <input
+              data-testid="upload-file-name"
+              value={uploadName}
+              onChange={(e) => setUploadName(e.target.value)}
+              disabled={locked}
+              className="w-full max-w-md min-w-0 flex-1 rounded-md border border-gray-300 px-2 py-1 text-sm font-normal"
+            />
+          </label>
 
-          {/* Sheet Selector (only for multi-sheet files) */}
-          {hasMultipleSheets && (
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-medium text-gray-700">
-                Select Sheet:
-              </label>
-              <select
-                data-testid="sheet-selector"
-                value={selectedSheet || ''}
-                onChange={(e) => handleSheetChange(e.target.value)}
-                className="text-sm border border-gray-300 rounded-md px-2 py-1 focus:outline-none focus:ring-2 focus:ring-lime-500"
-              >
-                {sheetNames.map((sheet) => (
-                  <option key={sheet} value={sheet}>
-                    {sheet}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <AccessionColumnPickers
+            sheetNames={sheetNames}
+            selectedSheet={selectedSheet}
+            onSheet={handleSheetChange}
+            columns={columns}
+            plantId={selectedPlantId}
+            onPlantId={setSelectedPlantId}
+            accession={selectedAccessionCol}
+            onAccession={setSelectedAccessionCol}
+            disabled={locked}
+          />
+
+          {sameColumn && (
+            <p className="text-sm text-red-600" role="alert">
+              Choose different columns for the plant barcode and the accession.
+            </p>
           )}
 
-          {/* Column Mapping */}
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-medium text-gray-700">
-                Select Plant ID (Barcode) Column:
-              </label>
-              <select
-                data-testid="plant-id-selector"
-                value={selectedPlantId || ''}
-                onChange={(e) => setSelectedPlantId(e.target.value || null)}
-                className="text-sm border border-gray-300 rounded-md px-2 py-1 focus:outline-none focus:ring-2 focus:ring-green-500"
-              >
-                <option value="">Select...</option>
-                {columns.map((col) => (
-                  <option key={col} value={col}>
-                    {col}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-medium text-gray-700">
-                Select Accession Column:
-              </label>
-              <select
-                data-testid="accession-selector"
-                value={selectedAccessionCol || ''}
-                onChange={(e) =>
-                  setSelectedAccessionCol(e.target.value || null)
-                }
-                className="text-sm border border-gray-300 rounded-md px-2 py-1 focus:outline-none focus:ring-2 focus:ring-lime-500"
-              >
-                <option value="">Select...</option>
-                {columns.map((col) => (
-                  <option key={col} value={col}>
-                    {col}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {/* Preview Table */}
-          <div
-            data-testid="preview-table"
-            className="overflow-x-auto max-h-64 border border-gray-200 rounded-md"
-          >
-            <table className="min-w-full text-sm">
-              <thead className="bg-gray-100 sticky top-0">
-                <tr>
-                  {columns.map((col) => {
-                    const label = getColumnLabel(col);
-                    return (
-                      <th
-                        key={col}
-                        className={`px-3 py-2 text-left font-medium text-gray-700 border-b ${getColumnClass(col)}`}
-                      >
-                        {col}
-                        {label && (
-                          <span className="ml-2 text-xs font-normal">
-                            {label}
-                          </span>
-                        )}
-                      </th>
-                    );
-                  })}
-                </tr>
-              </thead>
-              <tbody>
-                {data.map((row, rowIndex) => (
-                  <tr key={rowIndex} className="even:bg-gray-50">
-                    {columns.map((col, colIndex) => (
-                      <td
-                        key={colIndex}
-                        className={`px-3 py-2 border-b border-gray-100 ${getColumnClass(col)}`}
-                      >
-                        {row[colIndex] || ''}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {data.length === MAX_PREVIEW_ROWS && (
-            <p className="text-xs text-gray-500 italic">
-              Showing first {MAX_PREVIEW_ROWS} rows. All rows will be uploaded.
+          {columns.length === 0 ? (
+            <p className="text-sm text-red-600" role="alert">
+              No column headers found in this sheet
             </p>
+          ) : (
+            <AccessionUploadPreview
+              // A new file, sheet or column starts again on page 1.
+              key={`${fileName}|${selectedSheet}|${plantIdIndex}|${accessionIndex}`}
+              columns={columns}
+              data={data}
+              plantIdIndex={sameColumn ? -1 : plantIdIndex}
+              accessionIndex={sameColumn ? -1 : accessionIndex}
+              problems={problems}
+              onEditCell={handleEditCell}
+              onDeleteRows={handleDeleteRows}
+              disabled={locked}
+            />
           )}
 
           {/* Upload Button */}
           <div className="flex items-center gap-4">
             <button
               data-testid="upload-button"
-              onClick={handleUpload}
-              disabled={isUploadDisabled || isUploading}
+              onClick={upload}
+              disabled={isUploadDisabled || locked}
+              title={
+                problems.length > 0
+                  ? 'Fix the problems listed above first'
+                  : undefined
+              }
               className={`px-4 py-2 rounded-md text-sm font-medium transition-colors ${
-                isUploadDisabled || isUploading
+                isUploadDisabled || locked
                   ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
                   : 'bg-lime-700 text-white hover:bg-lime-800'
               }`}
@@ -502,9 +282,12 @@ export function AccessionFileUpload({
               {isUploading ? 'Uploading...' : 'Upload Accession File'}
             </button>
 
+            {/* Locked while saving and during "Done uploading!": resetting then would
+                cancel the timer that refreshes the list (#520). */}
             <button
-              onClick={resetForm}
-              className="px-4 py-2 rounded-md text-sm font-medium text-gray-600 hover:bg-gray-100 transition-colors"
+              onClick={handleCancel}
+              disabled={locked}
+              className="px-4 py-2 rounded-md text-sm font-medium text-gray-600 enabled:hover:bg-gray-100 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
             >
               Cancel
             </button>

@@ -30,125 +30,63 @@
  * Related: Issue #58, openspec/changes/renderer-database-ipc-testing/
  */
 
-import {
-  test,
-  expect,
-  _electron as electron,
-  ElectronApplication,
-  Page,
-} from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
-import { closeElectronApp } from './helpers/electron-cleanup';
-import { waitForAppReady } from './helpers/app-ready';
 import {
   createTestBloomConfig,
   cleanupTestBloomConfig,
   getBloomDir,
 } from './helpers/bloom-config';
+import {
+  closeSharedApp,
+  launchSharedApp,
+  resetSharedApp,
+  SharedApp,
+} from './helpers/shared-app';
 import type { ElectronAPI } from '../../src/types/electron';
-import { resetTestDatabase } from './helpers/test-database';
-
-// Import electron path
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const electronPath: string = require('electron');
 
 // Type definition for window object with electron API
 interface WindowWithElectron extends Window {
   electron: ElectronAPI;
 }
 
-let electronApp: ElectronApplication;
+let app: SharedApp | undefined;
 let window: Page;
 let prisma: PrismaClient;
 
 // Test database path for renderer IPC tests
 const TEST_DB_PATH = path.join(__dirname, 'renderer-ipc-test.db');
-const TEST_DB_URL = `file:${TEST_DB_PATH}`;
 
 /**
- * Helper: Launch Electron app with test database
+ * Launch the app once for the whole file (see helpers/shared-app.ts). Every
+ * test here calls IPC handlers and reads the database; none needs a fresh
+ * main process.
  */
-async function launchElectronApp() {
-  const appRoot = path.join(__dirname, '../..');
-
-  // Build args for Electron
-  const args = [path.join(appRoot, '.webpack/main/index.js')];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
-    args.push('--no-sandbox');
-  }
-
-  // Launch Electron with test database URL
-  electronApp = await electron.launch({
-    executablePath: electronPath,
-    args,
-    cwd: appRoot,
-    env: {
-      ...process.env,
-      BLOOM_DATABASE_URL: TEST_DB_URL,
-      NODE_ENV: 'test',
-    } as Record<string, string>,
-  });
-
-  // Get the main window
-  const windows = await electronApp.windows();
-  window = windows.find((w) => w.url().includes('localhost')) || windows[0];
-
-  // Wait for window to be ready
-  await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
-  await waitForAppReady(window);
-}
-
-/**
- * Test setup: Create fresh database and launch app
- */
-test.beforeEach(async () => {
+test.beforeAll(async () => {
   // Create minimal ~/.bloom/.env to prevent Machine Config redirect
   createTestBloomConfig();
-
-  // Clean up any existing test database
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  // Create Prisma client for direct database access
-  resetTestDatabase(TEST_DB_PATH);
-
-  prisma = new PrismaClient({
-    datasources: {
-      db: {
-        url: TEST_DB_URL,
-      },
-    },
-  });
-
-  // Connect to database
-  await prisma.$connect();
-
-  // Launch Electron app
-  await launchElectronApp();
+  app = await launchSharedApp({ dbPath: TEST_DB_PATH });
+  ({ window, prisma } = app);
 });
 
 /**
- * Test teardown: Clean up resources
+ * Before each test: empty the database, clear the session, reload the page.
  */
-test.afterEach(async () => {
-  // Disconnect from database
-  if (prisma) {
-    await prisma.$disconnect();
-  }
+test.beforeEach(async () => {
+  if (!app) throw new Error('The app failed to launch in beforeAll');
+  await resetSharedApp(app);
+});
 
-  // Close Electron app and wait for process to fully terminate
-  await closeElectronApp(electronApp);
-
-  // Clean up test database
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  // Clean up test ~/.bloom/.env (restores original if there was one)
+/**
+ * After the file: close the app, delete the test database, and restore
+ * ~/.bloom/.env.
+ */
+test.afterAll(async () => {
+  await closeSharedApp(app);
+  app = undefined;
   cleanupTestBloomConfig();
 });
 
@@ -317,36 +255,50 @@ test.describe('Renderer Database IPC - Accessions', () => {
     expect(result.data[0].name).toBe('Test Accession');
   });
 
-  test('should create accession from renderer', async () => {
+  test('should create accession with its plants from renderer', async () => {
     const result = await window.evaluate(() => {
-      return (window as WindowWithElectron).electron.database.accessions.create(
-        {
-          name: 'New Accession',
-        }
+      return (
+        window as WindowWithElectron
+      ).electron.database.accessions.createWithMappings(
+        { name: 'New_Accession.xlsx' },
+        [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }]
       );
     });
 
     expect(result.success).toBe(true);
-    expect(result.data.name).toBe('New Accession');
+    expect(result.data.name).toBe('New_Accession.xlsx');
 
-    // Verify in database
+    // Verify in database, with its plant
     const accession = await prisma.accessions.findFirst({
-      where: { name: 'New Accession' },
+      where: { name: 'New_Accession.xlsx' },
+      include: { mappings: true },
     });
-    expect(accession).toBeDefined();
+    expect(accession?.mappings).toHaveLength(1);
   });
 
-  test('should handle error when creating accession with missing required field', async () => {
+  test('refuses an accession file with no plants (#550)', async () => {
     const result = await window.evaluate(() => {
-      return (window as WindowWithElectron).electron.database.accessions.create(
-        {
-          // Missing required name field
-        } as Record<string, never>
+      return (
+        window as WindowWithElectron
+      ).electron.database.accessions.createWithMappings(
+        { name: 'Empty.xlsx' },
+        []
       );
     });
 
     expect(result.success).toBe(false);
-    expect(result.error).toBeDefined();
+    expect(result.error).toContain('No rows to upload.');
+    expect(
+      await prisma.accessions.count({ where: { name: 'Empty.xlsx' } })
+    ).toBe(0);
+  });
+
+  test('has no way to create an accession file from a name alone (#550)', async () => {
+    const hasCreate = await window.evaluate(
+      () =>
+        'create' in (window as WindowWithElectron).electron.database.accessions
+    );
+    expect(hasCreate).toBe(false);
   });
 
   test('should update accession from renderer', async () => {
@@ -404,7 +356,7 @@ test.describe('Renderer Database IPC - Accessions', () => {
       return (
         window as WindowWithElectron
       ).electron.database.accessions.createWithMappings(
-        { name: 'Accession with Mappings' },
+        { name: 'Accession_with_Mappings.xlsx' },
         [
           {
             plant_barcode: 'PLANT001',
@@ -419,12 +371,12 @@ test.describe('Renderer Database IPC - Accessions', () => {
     });
 
     expect(result.success).toBe(true);
-    expect(result.data.name).toBe('Accession with Mappings');
+    expect(result.data.name).toBe('Accession_with_Mappings.xlsx');
     expect(result.data.mappingCount).toBe(2);
 
     // Verify in database
     const accession = await prisma.accessions.findFirst({
-      where: { name: 'Accession with Mappings' },
+      where: { name: 'Accession_with_Mappings.xlsx' },
       include: { mappings: true },
     });
     expect(accession).toBeDefined();
@@ -602,6 +554,38 @@ test.describe('Renderer Database IPC - Accessions', () => {
 
     expect(result.success).toBe(true);
     expect(result.data).toBeNull();
+  });
+
+  test('should find accession files by plant barcode or accession name', async () => {
+    const soy = await prisma.accessions.create({
+      data: { name: 'STL_soy_accessions.xlsx' },
+    });
+    await prisma.accessions.create({ data: { name: 'KCS_lines.xlsx' } });
+    await prisma.plantAccessionMappings.createMany({
+      data: [
+        {
+          plant_barcode: 'STL-001',
+          accession_name: 'Col-0',
+          accession_file_id: soy.id,
+        },
+        {
+          plant_barcode: 'STL-002',
+          accession_name: 'Col-0',
+          accession_file_id: soy.id,
+        },
+      ],
+    });
+
+    const result = await window.evaluate(() => {
+      return (window as WindowWithElectron).electron.database.accessions.search(
+        'col-0'
+      );
+    });
+
+    expect(result).toEqual({
+      success: true,
+      data: [{ accession_file_id: soy.id, matching_plants: 2 }],
+    });
   });
 });
 
@@ -841,6 +825,10 @@ test.describe('Renderer Database IPC - Experiments (with Relations)', () => {
     const accession = await prisma.accessions.create({
       data: {
         name: 'Accession To Attach',
+        // A CylinderScan experiment needs an accession file with plants (#550)
+        mappings: {
+          create: [{ plant_barcode: 'PLANT-1', accession_name: 'Col-0' }],
+        },
       },
     });
 
@@ -883,6 +871,57 @@ test.describe('Renderer Database IPC - Experiments (with Relations)', () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toBeDefined();
+  });
+
+  test('should give each experiment its newest scan time, without deleted scans', async () => {
+    const scanned = await prisma.experiment.create({
+      data: { name: 'Scanned Experiment', species: 'Soybean' },
+    });
+    await prisma.experiment.create({
+      data: { name: 'Unscanned Experiment', species: 'Soybean' },
+    });
+    const phenotyper = await prisma.phenotyper.create({
+      data: { name: 'Recency Phenotyper', email: 'recency@test.com' },
+    });
+    const scanAt = (plant: string, when: Date, deleted: boolean) =>
+      prisma.scan.create({
+        data: {
+          experiment_id: scanned.id,
+          phenotyper_id: phenotyper.id,
+          scanner_name: 'Scanner1',
+          plant_id: plant,
+          path: `/test/scans/${plant}`,
+          capture_date: when,
+          num_frames: 72,
+          exposure_time: 100,
+          gain: 1.0,
+          brightness: 0.5,
+          contrast: 1.0,
+          gamma: 1.0,
+          seconds_per_rot: 7.0,
+          wave_number: 1,
+          plant_age_days: 14,
+          deleted,
+        },
+      });
+    await scanAt('PLANT-1', new Date('2026-11-20T18:00:00Z'), false);
+    await scanAt('PLANT-2', new Date('2026-11-22T18:00:00Z'), true);
+
+    const result = await window.evaluate(() => {
+      return (
+        window as WindowWithElectron
+      ).electron.database.experiments.latestScans();
+    });
+
+    expect(result).toEqual({
+      success: true,
+      data: [
+        {
+          experiment_id: scanned.id,
+          latest_ms: new Date('2026-11-20T18:00:00Z').getTime(),
+        },
+      ],
+    });
   });
 });
 
@@ -2209,7 +2248,8 @@ test.describe('Renderer Database IPC - Scans Delete (Soft Delete)', () => {
           scan_id: scan.id,
           frame_number: 2,
           path: '/test/scans/delete/PLANT-WITH-IMAGES/frame_002.png',
-          status: 'uploaded',
+          // Not 'uploaded': a scan already in Bloom can't be deleted (#555).
+          status: 'failed',
         },
         {
           scan_id: scan.id,
@@ -2238,7 +2278,7 @@ test.describe('Renderer Database IPC - Scans Delete (Soft Delete)', () => {
     // Verify image statuses are preserved
     const statuses = images.map((img) => img.status);
     expect(statuses).toContain('pending');
-    expect(statuses).toContain('uploaded');
+    expect(statuses).toContain('failed');
   });
 
   test('should exclude deleted scans from paginated list results', async () => {

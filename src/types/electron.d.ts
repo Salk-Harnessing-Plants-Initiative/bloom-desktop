@@ -23,7 +23,15 @@ import {
   DAQStatusResponse,
 } from './daq';
 import { ScannerAPI } from './scanner';
+import type { ExperimentLatestScan } from './experiment-recency';
+import type { AttachSwitchCheck } from './experiment-attach';
+import type { AccessionFileMatch } from './accession-search';
 import type { SpeciesAPI } from './species';
+import type {
+  ExperimentScanCount,
+  ExperimentScanDay,
+  ScanFilter,
+} from './scan-groups';
 import type {
   CameraSettingsReference,
   ConfirmCameraSettingsInput,
@@ -45,12 +53,12 @@ import {
   ScanCreateData,
   PhenotyperCreateData,
   ScientistCreateData,
-  AccessionCreateData,
   ImageCreateData,
   ScanFilters,
   PaginatedScanFilters,
   PaginatedScansResponse,
   PaginatedScanSummariesResponse,
+  ScanSummary,
   ScansExportData,
   ScansExportProgress,
 } from './database';
@@ -434,6 +442,13 @@ export interface DAQAPI {
 export interface DatabaseAPI {
   experiments: {
     list: () => Promise<DatabaseResponse<ExperimentWithRelations[]>>;
+    /** Each experiment's newest scan time, for the Experiments page's order. */
+    latestScans: () => Promise<DatabaseResponse<ExperimentLatestScan[]>>;
+    /** What attaching a file would change: the current file and scanned plants it leaves out. */
+    checkAttachSwitch: (
+      experimentId: string,
+      accessionId: string
+    ) => Promise<DatabaseResponse<AttachSwitchCheck>>;
     get: (id: string) => Promise<DatabaseResponse<ExperimentWithRelations>>;
     create: (
       data: ExperimentCreateData
@@ -529,6 +544,22 @@ export interface DatabaseAPI {
       // Overload 2: Legacy list (simple array)
       (filters?: ScanFilters): Promise<DatabaseResponse<ScanWithRelations[]>>;
     };
+    /** Export Scans: scan counts per experiment, without the scans (#436). */
+    experimentCounts: (
+      filter?: ScanFilter
+    ) => Promise<DatabaseResponse<ExperimentScanCount[]>>;
+    /** Export Scans: the local days one experiment has scans on, newest first. */
+    experimentDays: (
+      experimentId: string,
+      filter?: ScanFilter
+    ) => Promise<DatabaseResponse<ExperimentScanDay[]>>;
+    /** Export Scans: one experiment's scans on one local day, newest first (#471);
+     * day null lists every day's. */
+    dayScans: (
+      experimentId: string,
+      day: string | null,
+      filter?: ScanFilter
+    ) => Promise<DatabaseResponse<ScanSummary[]>>;
     get: (id: string) => Promise<DatabaseResponse<ScanWithRelations>>;
     create: (data: ScanCreateData) => Promise<DatabaseResponse<Scan>>;
     checkDuplicate: (
@@ -620,12 +651,14 @@ export interface DatabaseAPI {
   };
   accessions: {
     list: () => Promise<DatabaseResponse<Accessions[]>>;
-    create: (
-      data: AccessionCreateData
-    ) => Promise<DatabaseResponse<Accessions>>;
     createWithMappings: (
       accessionData: { name: string },
-      mappings: { plant_barcode: string; accession_name?: string }[]
+      /** `row`: the spreadsheet row, so a refusal can name it. */
+      mappings: {
+        plant_barcode: string;
+        accession_name?: string;
+        row?: number;
+      }[]
     ) => Promise<DatabaseResponse<Accessions & { mappingCount: number }>>;
     getMappings: (
       accessionId: string
@@ -641,7 +674,7 @@ export interface DatabaseAPI {
     delete: (id: string) => Promise<DatabaseResponse<Accessions>>;
     updateMapping: (
       mappingId: string,
-      data: { accession_name: string }
+      data: { plant_barcode?: string; accession_name?: string }
     ) => Promise<
       DatabaseResponse<{
         id: string;
@@ -649,6 +682,10 @@ export interface DatabaseAPI {
         accession_name: string;
       }>
     >;
+    /** Barcodes of this file already scanned (lowercase); their rows are locked. */
+    scannedBarcodes: (
+      accessionId: string
+    ) => Promise<DatabaseResponse<string[]>>;
     getPlantBarcodes: (
       accessionId: string
     ) => Promise<DatabaseResponse<string[]>>;
@@ -656,6 +693,8 @@ export interface DatabaseAPI {
       plantBarcode: string,
       experimentId: string
     ) => Promise<DatabaseResponse<string | null>>;
+    /** Files with plants whose barcode or accession name contains the text. */
+    search: (text: string) => Promise<DatabaseResponse<AccessionFileMatch[]>>;
   };
   images: {
     create: (data: ImageCreateData[]) => Promise<DatabaseResponse>;
@@ -786,6 +825,8 @@ export interface ConfigAPI {
   get: () => Promise<{
     config: MachineConfig; // Now includes credential fields
     hasCredentials: boolean;
+    /** Set when .env exists but can't be read; config is then the defaults (#532) */
+    loadError?: string;
   }>;
 
   /**

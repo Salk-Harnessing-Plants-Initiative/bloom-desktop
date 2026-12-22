@@ -70,23 +70,26 @@ def saved_frames(folder):
     }
 
 
-def test_turns_then_saves_then_returns_home(scan):
+def test_homes_then_turns_once_then_saves_and_moves_no_further(scan):
     result = scan.perform_scan()
 
     assert result.success is True
     hold = ("sleep", 0.015)  # 10 ms exposure plus the margin, and no settling wait
     moves = ["rotate", "trigger", hold] * NUM_FRAMES
-    # Saved first, so a failed return home can't cost the frames.
-    assert scan.calls == ["home"] + moves + ["save"] * NUM_FRAMES + ["home"]
+    # As in the original app: the full circle ends at the start, so nothing moves after
+    # it, and the turntable can't fail a scan whose frames are saved (#537).
+    assert scan.calls == ["home"] + moves + ["save"] * NUM_FRAMES
 
 
-def test_a_failed_return_home_keeps_the_saved_frames(scan, tmp_path):
+def test_a_turntable_that_can_only_home_once_still_gives_a_complete_scan(
+    scan, tmp_path
+):
     scan.daq.home = MagicMock(side_effect=[True, RuntimeError("Motor fault")])
 
     result = scan.perform_scan()
 
-    assert result.success is False
-    assert "Motor fault" in result.error
+    assert result.success is True
+    assert result.error is None
     assert result.frames_captured == NUM_FRAMES
     assert len(list(Path(tmp_path).glob("*.png"))) == NUM_FRAMES
 
