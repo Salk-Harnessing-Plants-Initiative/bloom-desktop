@@ -19,7 +19,6 @@
  *   graviscan:validate-config    → scannerHandlers.validateConfig(db)
  *   graviscan:start-scan         → sessionHandlers.startScan(coordinator, params, fns, onError)
  *   graviscan:get-scan-status    → sessionHandlers.getScanStatus(fns)
- *   graviscan:mark-job-recorded  → sessionHandlers.markJobRecorded(fns, key)
  *   graviscan:cancel-scan        → sessionHandlers.cancelScan(coordinator, fns)
  *   graviscan:get-output-dir     → imageHandlers.getOutputDir()
  *   graviscan:read-scan-image    → imageHandlers.readScanImage(path, opts)

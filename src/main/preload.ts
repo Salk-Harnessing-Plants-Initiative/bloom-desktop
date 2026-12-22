@@ -529,8 +529,6 @@ const graviAPI: GraviAPI = {
   startScan: (params: any) =>
     ipcRenderer.invoke('graviscan:start-scan', params),
   getScanStatus: () => ipcRenderer.invoke('graviscan:get-scan-status'),
-  markJobRecorded: (jobKey: string) =>
-    ipcRenderer.invoke('graviscan:mark-job-recorded', jobKey),
   cancelScan: () => ipcRenderer.invoke('graviscan:cancel-scan'),
   retryScanner: (scannerId: string) =>
     ipcRenderer.invoke('graviscan:retry-scanner', scannerId),

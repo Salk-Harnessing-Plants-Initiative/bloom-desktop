@@ -31,7 +31,6 @@ vi.mock('../../../src/main/graviscan/scanner-upsert', () => ({
 vi.mock('../../../src/main/graviscan/session-handlers', () => ({
   startScan: vi.fn().mockResolvedValue({ success: true }),
   getScanStatus: vi.fn().mockReturnValue(null),
-  markJobRecorded: vi.fn(),
   cancelScan: vi.fn().mockResolvedValue({ success: true }),
   retryScanner: vi.fn().mockResolvedValue({ success: true }),
 }));
@@ -105,7 +104,6 @@ const CHANNELS = [
   'graviscan:validate-config',
   'graviscan:start-scan',
   'graviscan:get-scan-status',
-  'graviscan:mark-job-recorded',
   'graviscan:cancel-scan',
   'graviscan:retry-scanner',
   'graviscan:get-output-dir',
@@ -144,7 +142,6 @@ function createMockSessionFns() {
   return {
     getScanSession: vi.fn().mockReturnValue(null),
     setScanSession: vi.fn(),
-    markScanJobRecorded: vi.fn(),
   };
 }
 
@@ -176,7 +173,7 @@ describe('registerGraviScanHandlers', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
   });
 
-  it('registers all 23 IPC channels', () => {
+  it('registers all 22 IPC channels', () => {
     registerGraviScanHandlers(
       mockIpcMain as any,
       mockDb,
@@ -185,7 +182,7 @@ describe('registerGraviScanHandlers', () => {
       mockGetCoordinator
     );
 
-    expect(mockIpcMain.handle).toHaveBeenCalledTimes(23);
+    expect(mockIpcMain.handle).toHaveBeenCalledTimes(22);
     for (const channel of CHANNELS) {
       expect(mockIpcMain._handlers.has(channel)).toBe(true);
     }
@@ -247,15 +244,15 @@ describe('registerGraviScanHandlers', () => {
     it('graviscan:get-scan-status delegates to getScanStatus', async () => {
       await mockIpcMain._invoke('graviscan:get-scan-status');
       expect(sessionHandlers.getScanStatus).toHaveBeenCalledWith(
-        mockSessionFns
+        mockSessionFns,
+        null
       );
     });
 
-    it('graviscan:mark-job-recorded passes jobKey', async () => {
-      await mockIpcMain._invoke('graviscan:mark-job-recorded', 'scanner1:00');
-      expect(sessionHandlers.markJobRecorded).toHaveBeenCalledWith(
-        mockSessionFns,
-        'scanner1:00'
+    it('does not let the page mark a job as recorded (#506 review, item 11)', () => {
+      // Only the main process sets a job's status, from its own writes.
+      expect(mockIpcMain._handlers.has('graviscan:mark-job-recorded')).toBe(
+        false
       );
     });
 
@@ -1827,6 +1824,96 @@ describe('registerGraviScanHandlers', () => {
         error: 'Scan already in progress',
       });
       expect(sessionHandlers.startScan).not.toHaveBeenCalled();
+    });
+
+    it('refuses a second start while the first is still starting, then accepts one after (#505)', async () => {
+      let release!: () => void;
+      vi.mocked(startScanPaths.buildTestScanPlan).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            release = () =>
+              resolve({ ok: true, scanners: [], outputPaths: {} } as any);
+          })
+      );
+      const first = mockIpcMain._invoke('graviscan:start-scan', {
+        test: true,
+      });
+      const second = await mockIpcMain._invoke('graviscan:start-scan', {});
+      expect(second).toEqual({
+        success: false,
+        error: 'A scan is already starting.',
+      });
+
+      release();
+      await first;
+      vi.mocked(startScanPaths.buildStartScanPlan).mockResolvedValueOnce({
+        error: 'plan refused',
+      } as any);
+      const third = await mockIpcMain._invoke('graviscan:start-scan', {});
+      expect(third).toEqual({ success: false, error: 'plan refused' });
+    });
+
+    it('accepts a new start after a start that threw', async () => {
+      vi.mocked(startScanPaths.buildStartScanPlan)
+        .mockRejectedValueOnce(new Error('db gone'))
+        .mockResolvedValueOnce({ error: 'next one ran' } as any);
+      await mockIpcMain._invoke('graviscan:start-scan', {});
+      const result = await mockIpcMain._invoke('graviscan:start-scan', {});
+      expect(result).toEqual({ success: false, error: 'next one ran' });
+    });
+  });
+
+  describe('session records', () => {
+    const lastSession = {
+      sessionId: 'sess-1',
+      experimentId: 'exp-1',
+      waveNumber: 1,
+      outcome: 'completed',
+      verification: null,
+    };
+    const records = {
+      hooks: { openSessionRecord: vi.fn(), onSessionEnd: vi.fn() },
+      getLastSession: vi.fn(() => lastSession),
+    };
+
+    beforeEach(() => {
+      mockGetCoordinator.mockReturnValue({ isScanning: false });
+      registerGraviScanHandlers(
+        mockIpcMain as any,
+        mockDb,
+        mockGetMainWindow,
+        mockSessionFns,
+        mockGetCoordinator,
+        undefined,
+        records as any
+      );
+    });
+
+    it('passes the session hooks and the test flag to startScan', async () => {
+      vi.mocked(startScanPaths.buildTestScanPlan).mockResolvedValueOnce({
+        ok: true,
+        scanners: [],
+        outputPaths: {},
+      } as any);
+      await mockIpcMain._invoke('graviscan:start-scan', { test: true });
+      const call = vi.mocked(sessionHandlers.startScan).mock.calls[0];
+      expect(call[1].test).toBe(true);
+      expect(call[4]).toBe(records.hooks);
+    });
+
+    it('passes the session hooks to cancelScan', async () => {
+      await mockIpcMain._invoke('graviscan:cancel-scan');
+      expect(vi.mocked(sessionHandlers.cancelScan).mock.calls[0][2]).toBe(
+        records.hooks
+      );
+    });
+
+    it('gives getScanStatus the last session', async () => {
+      await mockIpcMain._invoke('graviscan:get-scan-status');
+      expect(sessionHandlers.getScanStatus).toHaveBeenCalledWith(
+        mockSessionFns,
+        lastSession
+      );
     });
   });
 });

@@ -12,6 +12,7 @@ function scanSession(
 ): UseScanSessionResult {
   return {
     isScanning: false,
+    isStarting: false,
     pendingJobs: {},
     progressByScanner: {},
     currentCycle: 0,
@@ -70,6 +71,7 @@ function baseProps(overrides: Record<string, unknown> = {}) {
     testScan: testScan(),
     waveMissingMetadata: false,
     anyPlateFilled: true,
+    startBlockedReason: null,
     ...overrides,
   };
 }
@@ -451,5 +453,74 @@ describe('ScanControlSection', () => {
       />
     );
     expect(screen.getByTestId('cadence-warning-banner')).toBeInTheDocument();
+  });
+
+  // ── Starting guards (#159, #505) ────────────────────────────────────────
+
+  it('disables Start Scan and says why while a scanner with plates is not ready (#159)', () => {
+    const reason =
+      "Scanner 2 is still connecting. Start Scan will be available when it's ready.";
+    render(
+      <ScanControlSection {...baseProps({ startBlockedReason: reason })} />
+    );
+    expect(screen.getByRole('button', { name: 'Start Scan' })).toBeDisabled();
+    expect(screen.getByTestId('start-blocked-reason')).toHaveTextContent(
+      reason
+    );
+  });
+
+  it('disables Start Scan while a test scan runs', () => {
+    render(
+      <ScanControlSection
+        {...baseProps({ testScan: testScan({ isTesting: true }) })}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Start Scan' })).toBeDisabled();
+  });
+
+  it('disables both Start Scan and Test Scan while a session is starting (#505)', () => {
+    render(
+      <ScanControlSection
+        {...baseProps({ scanSession: scanSession({ isStarting: true }) })}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Start Scan' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Test Scan' })).toBeDisabled();
+  });
+
+  it('keeps Start Scan and Test Scan disabled until a cancel has finished, after the scan has stopped (#506 review)', async () => {
+    let finishCancel!: () => void;
+    const cancel = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishCancel = resolve;
+        })
+    );
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <ScanControlSection
+        {...baseProps({
+          scanSession: scanSession({ isScanning: true, cancelScan: cancel }),
+        })}
+      />
+    );
+    await user.click(screen.getByRole('button', { name: /^cancel$/i }));
+
+    // `cancelled` arrives before the scanners have stopped.
+    rerender(
+      <ScanControlSection
+        {...baseProps({
+          scanSession: scanSession({ isScanning: false, cancelScan: cancel }),
+        })}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Start Scan' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Test Scan' })).toBeDisabled();
+
+    await act(async () => {
+      finishCancel();
+    });
+    expect(screen.getByRole('button', { name: 'Start Scan' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Test Scan' })).toBeEnabled();
   });
 });

@@ -31,7 +31,6 @@ vi.mock('../../../src/main/graviscan/scanner-handlers', () => ({
 vi.mock('../../../src/main/graviscan/session-handlers', () => ({
   startScan: vi.fn().mockResolvedValue({ success: true }),
   getScanStatus: vi.fn().mockReturnValue({ isActive: false }),
-  markJobRecorded: vi.fn(),
   cancelScan: vi.fn().mockResolvedValue({ success: true }),
 }));
 
@@ -107,7 +106,6 @@ function createMockSessionFns() {
   return {
     getScanSession: vi.fn().mockReturnValue(null),
     setScanSession: vi.fn(),
-    markScanJobRecorded: vi.fn(),
   };
 }
 
@@ -226,7 +224,6 @@ describe('GraviScan IPC integration (invocation round-trip)', () => {
         setScanSession: vi.fn((session: any) => {
           scanSession = session;
         }),
-        markScanJobRecorded: vi.fn(),
       };
 
       registerGraviScanHandlers(

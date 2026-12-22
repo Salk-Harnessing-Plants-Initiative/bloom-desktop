@@ -63,7 +63,6 @@ function createMockSessionFns() {
   return {
     getScanSession: vi.fn().mockReturnValue(null),
     setScanSession: vi.fn(),
-    markScanJobRecorded: vi.fn(),
   };
 }
 
@@ -71,7 +70,6 @@ function createMockSessionFns() {
 import {
   startScan,
   getScanStatus,
-  markJobRecorded,
   cancelScan,
   retryScanner,
 } from '../../../src/main/graviscan/session-handlers';
@@ -415,18 +413,24 @@ describe('session-handlers', () => {
       expect(result.experimentId).toBe('exp-1');
       expect(result.jobs).toBeDefined();
     });
-  });
 
-  describe('markJobRecorded', () => {
-    it('should delegate to injected markScanJobRecorded', () => {
-      markJobRecorded(sessionFns, 's1:00');
-
-      expect(sessionFns.markScanJobRecorded).toHaveBeenCalledWith('s1:00');
+    it('says whether the running session is a test scan, so the page does not show one as a session', () => {
+      sessionFns.getScanSession.mockReturnValue({
+        isActive: true,
+        isTest: true,
+      });
+      expect(getScanStatus(sessionFns).isTest).toBe(true);
+      sessionFns.getScanSession.mockReturnValue({
+        isActive: true,
+        isTest: false,
+      });
+      expect(getScanStatus(sessionFns).isTest).toBe(false);
     });
   });
 
   describe('cancelScan', () => {
     it('should call cancelAll and shutdown then clear session', async () => {
+      sessionFns.getScanSession.mockReturnValue({ jobs: {} });
       const result = await cancelScan(coordinator, sessionFns);
 
       expect(result.success).toBe(true);
@@ -446,6 +450,7 @@ describe('session-handlers', () => {
       coordinator = createMockCoordinator({
         shutdown: vi.fn().mockRejectedValue(new Error('SANE device busy')),
       } as any);
+      sessionFns.getScanSession.mockReturnValue({ jobs: {} });
 
       const result = await cancelScan(coordinator, sessionFns);
 

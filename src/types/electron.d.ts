@@ -130,7 +130,7 @@ import type {
  * Hand-duplicated mirrors of shapes declared in
  * `src/main/graviscan/start-scan-paths.ts` (`StartScanPathRequest`, the
  * Start Scan request), `src/main/graviscan/session-handlers.ts`
- * (`startScan`/`markJobRecorded`/`cancelScan`'s return shapes) and
+ * (`startScan`/`cancelScan`'s return shapes) and
  * `src/main/graviscan/image-handlers.ts` (`getOutputDir`'s return shape).
  * Not imported directly — this file is shared code, and shared code may
  * not import from `main/graviscan/` (mode-specific; the
@@ -145,6 +145,9 @@ interface GraviStartScanScanner {
     grid_mode: string;
     resolution: number;
     plate_barcode?: string | null;
+    /** "YYYY-MM-DD", or null. */
+    transplant_date?: string | null;
+    custom_note?: string | null;
   }>;
 }
 /** A session scan. The main process builds every path. */
@@ -174,6 +177,22 @@ interface GraviStartOrCancelScanResult {
   error?: string;
   /** Start Scan only: output path per job key `${scannerId}:${plateIndex}`. */
   outputPaths?: Record<string, string>;
+  /** Start Scan only: the session row the main process created. */
+  sessionId?: string;
+}
+/**
+ * The last session that ended (in `getScanStatus` while none is active),
+ * so the scan page can show its outcome and QR result after returning.
+ * Mirrors `LastSessionSummary` in the main process.
+ */
+export interface GraviLastSession {
+  sessionId: string;
+  experimentId: string;
+  waveNumber: number;
+  outcome: 'completed' | 'cancelled' | 'failed';
+  /** The QR check is still running; its results arrive as live events. */
+  verifying: boolean;
+  verification: QRVerifyPlatesResult | null;
 }
 interface GraviGetOutputDirResult {
   success: boolean;
@@ -931,11 +950,6 @@ export interface GraviAPI {
   getScanStatus: () => Promise<
     | { success: true; data: GetScanStatusResult }
     | { success: false; error: string }
-  >;
-  markJobRecorded: (
-    jobKey: string
-  ) => Promise<
-    { success: true; data: undefined } | { success: false; error: string }
   >;
   cancelScan: () => Promise<
     | { success: true; data: GraviStartOrCancelScanResult }
