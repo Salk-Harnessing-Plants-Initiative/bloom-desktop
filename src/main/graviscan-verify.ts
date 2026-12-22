@@ -120,22 +120,63 @@ export function savedStatusFor(
   return inSwap ? 'swapped' : 'unreadable';
 }
 
-/** Saves each result's status on its plate assignment. */
+/**
+ * The experiment id if it is a non-empty string, otherwise undefined.
+ *
+ * IPC payloads are untyped. Prisma drops a `where` key whose value is
+ * undefined and accepts a filter object (`{ not: 'x' }`) in place of a value,
+ * so anything else could widen a query to every experiment.
+ */
+export function validExperimentId(experimentId: unknown): string | undefined {
+  return typeof experimentId === 'string' && experimentId.length > 0
+    ? experimentId
+    : undefined;
+}
+
+export interface SaveOutcome {
+  /** False when there was no valid experiment, so nothing was written. */
+  saved: boolean;
+  rowsChanged: number;
+}
+
+/**
+ * Saves each result's status on its plate assignment in the experiment being
+ * verified, and nowhere else. Without a valid experiment id it writes nothing:
+ * plate slots are per experiment, so a write without one would change the
+ * same slot in every experiment that has used it.
+ */
 export async function saveVerificationStatuses(
   db: Db,
-  _experimentId: unknown,
+  experimentId: unknown,
   results: PlateCheckResult[],
   swaps: DetectedSwap[]
-): Promise<void> {
+): Promise<SaveOutcome> {
+  const experiment = validExperimentId(experimentId);
+  if (!experiment) {
+    console.log(
+      '[GraviScan:VERIFY] No experiment given; QR results not saved.'
+    );
+    return { saved: false, rowsChanged: 0 };
+  }
+
+  let rowsChanged = 0;
   for (const result of results) {
     try {
-      await db.graviScanPlateAssignment.updateMany({
+      const { count } = await db.graviScanPlateAssignment.updateMany({
         where: {
+          experiment_id: experiment,
           scanner_id: result.scannerId,
           plate_index: result.plateIndex,
         },
         data: { verification_status: savedStatusFor(result, swaps) },
       });
+      rowsChanged += count;
+      if (count === 0) {
+        console.warn(
+          `[GraviScan:VERIFY] Status not saved: no plate assignment for ` +
+            `${result.scannerId}:${result.plateIndex} in experiment ${experiment}`
+        );
+      }
     } catch (dbErr) {
       console.error(
         '[GraviScan:VERIFY] Failed to update verification_status:',
@@ -143,4 +184,5 @@ export async function saveVerificationStatuses(
       );
     }
   }
+  return { saved: true, rowsChanged };
 }

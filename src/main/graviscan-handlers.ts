@@ -34,6 +34,7 @@ import {
   detectSwaps,
   plateCheckStatus,
   saveVerificationStatuses,
+  validExperimentId,
   type PlateCheckStatus,
 } from './graviscan-verify';
 import type {
@@ -1038,8 +1039,10 @@ export function registerGraviscanHandlers(
         imagePath: string;
         assignedPlateId: string;
       }>,
-      experimentId?: string
+      experimentIdArg?: unknown
     ) => {
+      // Only a non-empty string counts as an experiment; see validExperimentId.
+      const experimentId = validExperimentId(experimentIdArg);
       try {
         console.log(
           `[GraviScan:VERIFY] Verifying ${plates.length} plate(s)...`
