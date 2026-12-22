@@ -97,6 +97,18 @@ function totalsByScanner(
   return totals;
 }
 
+/** A new cycle's jobs: the session's jobs, waiting again. */
+function pendingCopies(
+  jobs: Record<string, ScanSessionJob>
+): Record<string, ScanSessionJob> {
+  const copies: Record<string, ScanSessionJob> = {};
+  for (const [key, job] of Object.entries(jobs)) {
+    copies[key] = { ...job, status: 'pending' };
+    delete copies[key].error;
+  }
+  return copies;
+}
+
 /** Percent of each scanner's plates no longer pending. */
 function progressFor(
   totals: Record<string, number>,
@@ -433,6 +445,9 @@ export function useScanSession(
   // sees the first call's addition, regardless of render timing.
   const completedKeysRef = useRef<Set<string>>(new Set());
   const allDoneFiredRef = useRef(false);
+  // The cycle the page shows, kept in step synchronously (stateRef lags a
+  // render): a scan-started of a later cycle starts that cycle on the page.
+  const cycleRef = useRef(0);
   // Re-entrancy guard for startScan() — see its own comment at the call site.
   const isStartingRef = useRef(false);
   const [isStarting, setIsStarting] = useState(false);
@@ -530,6 +545,7 @@ export function useScanSession(
         // right before that.
         if (cycle >= stateRef.current.totalCycles) return;
         completedKeysRef.current = new Set();
+        cycleRef.current = cycle + 1;
         dispatch({
           type: 'CYCLE_ADVANCE',
           payload: { jobs: jobTemplateRef.current, cycle: cycle + 1 },
@@ -560,7 +576,27 @@ export function useScanSession(
       })
     );
 
-    const cleanupStarted = gravi.onScanStarted(() => {
+    const cleanupStarted = gravi.onScanStarted((data) => {
+      // The page was opened while Start was still starting the scanners,
+      // so it found no session: pick it up now (#506 review, item 6).
+      if (!stateRef.current.isScanning && !isStartingRef.current) {
+        void restoreRef.current();
+      }
+      // A later cycle has started. A page opened during the wait before it
+      // still shows the cycle before at 100 % (#506 review, item 7).
+      const cycle = data?.cycle_number;
+      if (
+        stateRef.current.isScanning &&
+        typeof cycle === 'number' &&
+        cycle > cycleRef.current
+      ) {
+        completedKeysRef.current = new Set();
+        cycleRef.current = cycle;
+        dispatch({
+          type: 'CYCLE_ADVANCE',
+          payload: { jobs: pendingCopies(jobTemplateRef.current), cycle },
+        });
+      }
       // The first per-plate scan-started event of a new cycle is exactly
       // the signal that scanning has resumed after an interval-waiting
       // pause (design.md Decision 12) — harmless to dispatch on every
@@ -587,16 +623,23 @@ export function useScanSession(
     };
   }, [endSession]);
 
-  // ── On-mount restore (design.md Decision 4) ──────────────────────────
+  // ── Restore (design.md Decision 4) ───────────────────────────────────
+  //
+  // On mount, and again when an image starts while the page shows no
+  // session (the page opened while Start was still starting the scanners).
 
-  useEffect(() => {
-    (async () => {
+  const restoringRef = useRef(false);
+  async function restoreFromMain(): Promise<void> {
+    if (restoringRef.current) return;
+    restoringRef.current = true;
+    try {
       const status = unwrapGraviResult<Partial<ScanSessionState>>(
         await window.electron.gravi.getScanStatus()
       );
-      if (!status?.isActive) {
-        return;
-      }
+      // A test scan isn't a session; and this page may have started its
+      // own session while the status was on its way.
+      if (!status?.isActive || status.isTest) return;
+      if (stateRef.current.isScanning || isStartingRef.current) return;
 
       // The main process marks each job recorded (or error) itself, so a
       // job still 'pending' or 'scanning' is genuinely in flight.
@@ -646,6 +689,9 @@ export function useScanSession(
         Object.keys(jobs).filter((k) => !(k in pendingJobs))
       );
       allDoneFiredRef.current = false;
+      cycleRef.current = status.currentCycle ?? 0;
+      // Seen at once by events arriving before the next render.
+      stateRef.current = { ...stateRef.current, isScanning: true };
       dispatch({
         type: 'RESTORE',
         payload: {
@@ -663,14 +709,20 @@ export function useScanSession(
             typeof status.nextScanAt === 'number' ? status.nextScanAt : null,
         },
       });
-    })().catch((err: unknown) => {
+    } catch (err: unknown) {
       dispatch({
         type: 'ERROR',
         payload: { error: err instanceof Error ? err.message : String(err) },
       });
-    });
-    // Intentionally runs once on mount only — restoration is a one-time
-    // reconciliation against main-process state, not a reactive sync.
+    } finally {
+      restoringRef.current = false;
+    }
+  }
+  const restoreRef = useRef(restoreFromMain);
+  restoreRef.current = restoreFromMain;
+
+  useEffect(() => {
+    void restoreRef.current();
   }, []);
 
   // ── Abnormal-termination marker check (design.md Decision 10) ─────────
@@ -896,6 +948,7 @@ export function useScanSession(
       jobTemplateRef.current = jobs;
       completedKeysRef.current = new Set();
       allDoneFiredRef.current = false;
+      cycleRef.current = totalCycles > 0 ? 1 : 0;
       setAbnormalTermination(null);
       dispatch({
         type: 'START',

@@ -413,6 +413,19 @@ describe('session-handlers', () => {
       expect(result.experimentId).toBe('exp-1');
       expect(result.jobs).toBeDefined();
     });
+
+    it('says whether the running session is a test scan, so the page does not show one as a session', () => {
+      sessionFns.getScanSession.mockReturnValue({
+        isActive: true,
+        isTest: true,
+      });
+      expect(getScanStatus(sessionFns).isTest).toBe(true);
+      sessionFns.getScanSession.mockReturnValue({
+        isActive: true,
+        isTest: false,
+      });
+      expect(getScanStatus(sessionFns).isTest).toBe(false);
+    });
   });
 
   describe('cancelScan', () => {

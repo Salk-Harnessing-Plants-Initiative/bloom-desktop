@@ -324,6 +324,7 @@ export function getScanStatus(
     coordinatorState: session.coordinatorState,
     nextScanAt: session.nextScanAt,
     waveNumber: session.waveNumber,
+    isTest: session.isTest,
   };
 }
 

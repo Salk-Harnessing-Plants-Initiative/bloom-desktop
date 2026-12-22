@@ -1,0 +1,245 @@
+/**
+ * The page restoring a session it didn't start (#506 review):
+ * - item 6: the page was opened while Start was still starting the
+ *   scanners, so it saw no session; it picks the session up when the first
+ *   image starts.
+ * - item 7: the page was opened during the wait between cycles; the next
+ *   cycle's first image starts that cycle on the page.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { renderHook, waitFor, act } from '@testing-library/react';
+import { createElement, type ReactNode } from 'react';
+import { useScanSession } from '../../../src/renderer/hooks/useScanSession';
+import { WedgeProvider } from '../../../src/renderer/contexts/WedgeContext';
+
+const CHANNELS = [
+  'ScanStarted',
+  'ScanComplete',
+  'ScanError',
+  'CycleComplete',
+  'IntervalComplete',
+  'Cancelled',
+  'WedgeDetected',
+  'IntervalStart',
+  'IntervalWaiting',
+  'Overtime',
+  'VerifyStarted',
+  'VerifyResult',
+  'VerifyComplete',
+];
+
+function params() {
+  return {
+    experimentId: 'exp-1',
+    phenotyperId: 'pheno-1',
+    waveNumber: 1,
+    resolution: 1200,
+    scannerIds: ['sc-1'],
+    gridModes: { 'sc-1': '2grid' as const },
+    saneNames: { 'sc-1': 'epkowa:usb:001:005' },
+    assignmentsByScanner: {},
+    isContinuous: true,
+    intervalMinutes: 5,
+    durationMinutes: 15,
+  };
+}
+
+function wrapper({ children }: { children: ReactNode }) {
+  return createElement(WedgeProvider, null, children);
+}
+
+function job(plateIndex: string, status: string) {
+  return {
+    scannerId: 'sc-1',
+    plateIndex,
+    outputPath: `/out/${plateIndex}.tif`,
+    plantBarcode: `PLATE_${plateIndex}`,
+    transplantDate: null,
+    customNote: null,
+    gridMode: '2grid',
+    status,
+  };
+}
+
+/** A running session as getScanStatus reports it. */
+function running(extra: Record<string, unknown> = {}) {
+  return {
+    success: true,
+    data: {
+      isActive: true,
+      experimentId: 'exp-1',
+      phenotyperId: 'pheno-1',
+      waveNumber: 1,
+      sessionId: 'sess-1',
+      currentCycle: 1,
+      totalCycles: 3,
+      coordinatorState: 'scanning',
+      scanStartedAt: 1000,
+      nextScanAt: null,
+      jobs: {
+        'sc-1:00': job('00', 'pending'),
+        'sc-1:01': job('01', 'pending'),
+      },
+      ...extra,
+    },
+  };
+}
+
+const IDLE = { success: true, data: { isActive: false } };
+
+describe('useScanSession restoring a session it did not start (#506 review)', () => {
+  let listeners: Record<string, Array<(...args: unknown[]) => void>>;
+  let getScanStatus: ReturnType<typeof vi.fn>;
+
+  function fire(channel: string, data: unknown) {
+    act(() => {
+      (listeners[channel] || []).forEach((cb) => cb(data));
+    });
+  }
+
+  /** Let pending promises (the status request) settle. */
+  async function settle() {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  beforeEach(() => {
+    listeners = {};
+    localStorage.clear();
+    getScanStatus = vi.fn().mockResolvedValue(IDLE);
+    const gravi: Record<string, unknown> = {
+      getScanStatus,
+      startScan: vi.fn(),
+      cancelScan: vi.fn(),
+    };
+    for (const name of CHANNELS) {
+      gravi[`on${name}`] = vi.fn((cb: (...args: unknown[]) => void) => {
+        (listeners[name] ??= []).push(cb);
+        return () => {
+          listeners[name] = listeners[name].filter((l) => l !== cb);
+        };
+      });
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (global.window as any).electron.gravi = gravi;
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  describe('opened while Start was still starting the scanners (item 6)', () => {
+    it('shows the session once its first image starts', async () => {
+      const { result } = renderHook(() => useScanSession(params()), {
+        wrapper,
+      });
+      await settle();
+      expect(result.current.isScanning).toBe(false);
+
+      getScanStatus.mockResolvedValue(running());
+      fire('ScanStarted', {
+        scanner_id: 'sc-1',
+        plate_index: '00',
+        cycle_number: 1,
+      });
+      await waitFor(() => expect(result.current.isScanning).toBe(true));
+      expect(Object.keys(result.current.pendingJobs).sort()).toEqual([
+        'sc-1:00',
+        'sc-1:01',
+      ]);
+
+      // Its images now count on the page.
+      fire('ScanComplete', {
+        scanner_id: 'sc-1',
+        plate_index: '00',
+        path: '/out/00.tif',
+      });
+      expect(result.current.pendingJobs['sc-1:00']).toBeUndefined();
+    });
+
+    it('does not show a test scan as a session', async () => {
+      const { result } = renderHook(() => useScanSession(params()), {
+        wrapper,
+      });
+      await settle();
+      const before = getScanStatus.mock.calls.length;
+
+      getScanStatus.mockResolvedValue(running({ isTest: true }));
+      fire('ScanStarted', {
+        scanner_id: 'sc-1',
+        plate_index: '00',
+        cycle_number: 1,
+      });
+      await settle();
+      expect(getScanStatus).toHaveBeenCalledTimes(before + 1);
+      expect(result.current.isScanning).toBe(false);
+    });
+
+    it('does not ask again while the page already shows the session', async () => {
+      getScanStatus.mockResolvedValue(running());
+      const { result } = renderHook(() => useScanSession(params()), {
+        wrapper,
+      });
+      await waitFor(() => expect(result.current.isScanning).toBe(true));
+      await settle();
+      const before = getScanStatus.mock.calls.length;
+
+      fire('ScanStarted', {
+        scanner_id: 'sc-1',
+        plate_index: '01',
+        cycle_number: 1,
+      });
+      await settle();
+      expect(getScanStatus).toHaveBeenCalledTimes(before);
+    });
+  });
+
+  describe('opened during the wait between cycles (item 7)', () => {
+    it("starts the next cycle on the page at that cycle's first image", async () => {
+      getScanStatus.mockResolvedValue(
+        running({
+          currentCycle: 2,
+          coordinatorState: 'waiting',
+          jobs: {
+            'sc-1:00': job('00', 'recorded'),
+            'sc-1:01': job('01', 'recorded'),
+          },
+        })
+      );
+      const { result } = renderHook(() => useScanSession(params()), {
+        wrapper,
+      });
+      await waitFor(() => expect(result.current.isScanning).toBe(true));
+      expect(result.current.currentCycle).toBe(2);
+      expect(result.current.progressByScanner['sc-1']).toBe(100);
+
+      fire('ScanStarted', {
+        scanner_id: 'sc-1',
+        plate_index: '00',
+        cycle_number: 3,
+      });
+      expect(result.current.currentCycle).toBe(3);
+      expect(result.current.progressByScanner['sc-1']).toBe(0);
+      expect(Object.keys(result.current.pendingJobs).sort()).toEqual([
+        'sc-1:00',
+        'sc-1:01',
+      ]);
+      expect(result.current.pendingJobs['sc-1:00'].status).toBe('pending');
+
+      // Later images of the same cycle don't start it again.
+      fire('ScanComplete', {
+        scanner_id: 'sc-1',
+        plate_index: '00',
+        path: '/out/00.tif',
+      });
+      fire('ScanStarted', {
+        scanner_id: 'sc-1',
+        plate_index: '01',
+        cycle_number: 3,
+      });
+      expect(result.current.pendingJobs['sc-1:00']).toBeUndefined();
+      expect(result.current.progressByScanner['sc-1']).toBe(50);
+    });
+  });
+});
