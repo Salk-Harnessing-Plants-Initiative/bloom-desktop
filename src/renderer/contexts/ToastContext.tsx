@@ -30,7 +30,7 @@ export interface Toast {
 interface ShowToastParams {
   type: ToastType;
   message: string;
-  duration?: number; // ms, overrides default
+  duration?: number | null; // ms, overrides default; null = manual dismiss only
 }
 
 interface ToastContextValue {

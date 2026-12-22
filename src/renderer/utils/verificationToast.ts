@@ -6,6 +6,8 @@
  */
 
 export interface VerificationOutcomeForToast {
+  /** False when the QR check itself failed (no results to report). */
+  success?: boolean;
   results: Array<{ status: string }>;
   swaps?: Array<{
     position1: { assignedPlateId: string };
@@ -18,14 +20,21 @@ export interface VerificationOutcomeForToast {
 export interface VerificationToast {
   type: 'success' | 'warning' | 'error';
   message: string;
-  duration?: number;
+  /** Milliseconds; null keeps it on screen until dismissed. */
+  duration?: number | null;
 }
-
-const SWAP_TOAST_DURATION_MS = 20000;
 
 export function verificationToast(
   outcome: VerificationOutcomeForToast
 ): VerificationToast | null {
+  // The check failed: say only that it was not done. The cause is in the log.
+  if (outcome.success === false) {
+    return {
+      type: 'error',
+      message: 'QR check was not done. The plates were not verified.',
+    };
+  }
+
   const swaps = outcome.swaps ?? [];
   const notSaved =
     outcome.saved === false
@@ -45,7 +54,9 @@ export function verificationToast(
         `${swaps.length} plate pair(s) look swapped (${pairs}) — not corrected. ` +
         `Check the plates and fix the plate assignments by hand.` +
         notSaved,
-      duration: SWAP_TOAST_DURATION_MS,
+      // Swaps are not corrected, so the operator must see this: it stays
+      // until dismissed.
+      duration: null,
     };
   }
 

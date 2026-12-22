@@ -18,6 +18,8 @@ describe('verificationToast', () => {
     expect(toast?.message).toContain('not corrected');
     expect(toast?.message).toContain('by hand');
     expect(toast?.message).not.toMatch(/corrected automatically/);
+    // Stays on screen until the operator dismisses it.
+    expect(toast?.duration).toBeNull();
   });
 
   it('says the results were not saved when there is no experiment', () => {
@@ -40,6 +42,19 @@ describe('verificationToast', () => {
     });
     expect(toast?.message).toContain('not corrected');
     expect(toast?.message).toContain('QR results were not saved');
+  });
+
+  it('says the QR check was not done when it failed', () => {
+    const toast = verificationToast({
+      success: false,
+      results: [],
+      swaps: [],
+      saved: false,
+    });
+    expect(toast).toEqual({
+      type: 'error',
+      message: 'QR check was not done. The plates were not verified.',
+    });
   });
 
   it('reports unreadable plates', () => {
