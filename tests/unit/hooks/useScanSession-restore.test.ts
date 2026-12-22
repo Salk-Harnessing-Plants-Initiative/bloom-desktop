@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * The page restoring a session it didn't start (#506 review):
  * - item 6: the page was opened while Start was still starting the
@@ -174,6 +175,57 @@ describe('useScanSession restoring a session it did not start (#506 review)', ()
       await settle();
       expect(getScanStatus).toHaveBeenCalledTimes(before + 1);
       expect(result.current.isScanning).toBe(false);
+    });
+
+    it("leaves the page's own scan alone when it started one while the status was on its way", async () => {
+      const own = {
+        ...params(),
+        isContinuous: false,
+        assignmentsByScanner: {
+          'sc-1': [
+            {
+              plateIndex: '00',
+              plantBarcode: 'PLATE_00',
+              transplantDate: null,
+              customNote: null,
+              selected: true,
+            },
+          ],
+        },
+      };
+      const gravi = (global.window as any).electron.gravi;
+      gravi.startScan.mockResolvedValue({
+        success: true,
+        data: { success: true, sessionId: 'own-sess', outputPaths: {} },
+      });
+      const { result } = renderHook(() => useScanSession(own), { wrapper });
+      await settle();
+
+      // An image starts while the page shows no session; its status
+      // request is held.
+      let answer!: (status: unknown) => void;
+      getScanStatus.mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve))
+      );
+      fire('ScanStarted', {
+        scanner_id: 'sc-1',
+        plate_index: '00',
+        cycle_number: 1,
+      });
+
+      // Meanwhile the page starts its own scan.
+      await act(async () => {
+        await result.current.startScan();
+      });
+      expect(result.current.isScanning).toBe(true);
+
+      // The held status then reports another session.
+      await act(async () => {
+        answer(running());
+      });
+      await settle();
+      expect(Object.keys(result.current.pendingJobs)).toEqual(['sc-1:00']);
+      expect(result.current.totalCycles).toBe(1);
     });
 
     it('does not ask again while the page already shows the session', async () => {

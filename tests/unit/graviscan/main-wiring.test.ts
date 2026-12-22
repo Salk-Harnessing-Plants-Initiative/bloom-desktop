@@ -1001,6 +1001,66 @@ describe('GraviScan wiring module', () => {
       expect(closeScanLog).toHaveBeenCalled();
     });
 
+    describe('a session still running when the app quits (#506 review)', () => {
+      /** A database whose only write here is the session's end. */
+      function sessionDb() {
+        return {
+          graviScanSession: {
+            update: vi.fn().mockResolvedValue({ id: 'sess-1' }),
+          },
+        } as any;
+      }
+
+      const running = () =>
+        ({
+          isActive: true,
+          isTest: false,
+          sessionId: 'sess-1',
+          experimentId: 'exp-1',
+          phenotyperId: 'ph-1',
+          waveNumber: 1,
+          resolution: 600,
+          currentCycle: 1,
+          jobs: {},
+        }) as any;
+
+      it('saves the session as cancelled, not completed', async () => {
+        const db = sessionDb();
+        await initGraviScan('graviscan', {} as any, db, () => null);
+        vi.mocked(ScanCoordinator).mockImplementationOnce(
+          () =>
+            Object.assign(new EventEmitter(), {
+              shutdown: vi.fn().mockResolvedValue(undefined),
+              cancelAll: vi.fn(),
+            }) as any
+        );
+        await getOrCreateCoordinator();
+        graviSessionFns.setScanSession(running());
+
+        await shutdownGraviScan();
+
+        expect(db.graviScanSession.update).toHaveBeenCalledTimes(1);
+        expect(db.graviScanSession.update).toHaveBeenCalledWith({
+          where: { id: 'sess-1' },
+          data: { completed_at: expect.any(Date), cancelled: true },
+        });
+        expect(graviSessionFns.getScanSession()).toBeNull();
+      });
+
+      it('saves it as cancelled even when no scanner coordinator was created', async () => {
+        const db = sessionDb();
+        await initGraviScan('graviscan', {} as any, db, () => null);
+        graviSessionFns.setScanSession(running());
+
+        await shutdownGraviScan();
+
+        expect(db.graviScanSession.update).toHaveBeenCalledWith({
+          where: { id: 'sess-1' },
+          data: { completed_at: expect.any(Date), cancelled: true },
+        });
+      });
+    });
+
     it('handles rejected _coordinatorCreating gracefully', async () => {
       // Make coordinator creation fail
       vi.mocked(ScanCoordinator).mockImplementationOnce(() => {
