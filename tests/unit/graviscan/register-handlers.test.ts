@@ -31,7 +31,6 @@ vi.mock('../../../src/main/graviscan/scanner-upsert', () => ({
 vi.mock('../../../src/main/graviscan/session-handlers', () => ({
   startScan: vi.fn().mockResolvedValue({ success: true }),
   getScanStatus: vi.fn().mockReturnValue(null),
-  markJobRecorded: vi.fn(),
   cancelScan: vi.fn().mockResolvedValue({ success: true }),
   retryScanner: vi.fn().mockResolvedValue({ success: true }),
 }));
@@ -105,7 +104,6 @@ const CHANNELS = [
   'graviscan:validate-config',
   'graviscan:start-scan',
   'graviscan:get-scan-status',
-  'graviscan:mark-job-recorded',
   'graviscan:cancel-scan',
   'graviscan:retry-scanner',
   'graviscan:get-output-dir',
@@ -144,7 +142,6 @@ function createMockSessionFns() {
   return {
     getScanSession: vi.fn().mockReturnValue(null),
     setScanSession: vi.fn(),
-    markScanJobRecorded: vi.fn(),
   };
 }
 
@@ -176,7 +173,7 @@ describe('registerGraviScanHandlers', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
   });
 
-  it('registers all 23 IPC channels', () => {
+  it('registers all 22 IPC channels', () => {
     registerGraviScanHandlers(
       mockIpcMain as any,
       mockDb,
@@ -185,7 +182,7 @@ describe('registerGraviScanHandlers', () => {
       mockGetCoordinator
     );
 
-    expect(mockIpcMain.handle).toHaveBeenCalledTimes(23);
+    expect(mockIpcMain.handle).toHaveBeenCalledTimes(22);
     for (const channel of CHANNELS) {
       expect(mockIpcMain._handlers.has(channel)).toBe(true);
     }
@@ -252,11 +249,10 @@ describe('registerGraviScanHandlers', () => {
       );
     });
 
-    it('graviscan:mark-job-recorded passes jobKey', async () => {
-      await mockIpcMain._invoke('graviscan:mark-job-recorded', 'scanner1:00');
-      expect(sessionHandlers.markJobRecorded).toHaveBeenCalledWith(
-        mockSessionFns,
-        'scanner1:00'
+    it('does not let the page mark a job as recorded (#506 review, item 11)', () => {
+      // Only the main process sets a job's status, from its own writes.
+      expect(mockIpcMain._handlers.has('graviscan:mark-job-recorded')).toBe(
+        false
       );
     });
 

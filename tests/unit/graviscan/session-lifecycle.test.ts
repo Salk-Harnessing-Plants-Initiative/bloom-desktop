@@ -30,7 +30,6 @@ function sessionStore() {
     setScanSession: vi.fn((s: any) => {
       session = s;
     }),
-    markScanJobRecorded: vi.fn(),
   };
 }
 

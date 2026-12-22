@@ -60,7 +60,6 @@ describe('useScanSession', () => {
   let getScanStatus: ReturnType<typeof vi.fn>;
   let getOutputDir: ReturnType<typeof vi.fn>;
   let verifyPlates: ReturnType<typeof vi.fn>;
-  let markJobRecorded: ReturnType<typeof vi.fn>;
   let graviscansCreate: ReturnType<typeof vi.fn>;
   let graviscanSessionsCreate: ReturnType<typeof vi.fn>;
   let graviscanSessionsComplete: ReturnType<typeof vi.fn>;
@@ -106,7 +105,6 @@ describe('useScanSession', () => {
     verifyPlates = vi
       .fn()
       .mockResolvedValue({ success: true, results: [], swaps: [] });
-    markJobRecorded = vi.fn().mockResolvedValue({ success: true });
     graviscansCreate = vi
       .fn()
       .mockResolvedValue({ success: true, data: { id: 'gs-1' } });
@@ -123,7 +121,6 @@ describe('useScanSession', () => {
       getScanStatus,
       getOutputDir,
       verifyPlates,
-      markJobRecorded,
       readScanImage: vi.fn().mockResolvedValue({
         success: true,
         dataUri: 'data:image/tiff;base64,x',
@@ -1190,7 +1187,6 @@ describe('useScanSession', () => {
     expect(graviscansCreate).not.toHaveBeenCalled();
     expect(graviscanSessionsCreate).not.toHaveBeenCalled();
     expect(graviscanSessionsComplete).not.toHaveBeenCalled();
-    expect(markJobRecorded).not.toHaveBeenCalled();
     expect(verifyPlates).not.toHaveBeenCalled();
   });
 

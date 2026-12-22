@@ -400,13 +400,6 @@ export function registerGraviScanHandlers(
     )()
   );
 
-  ipcMain.handle('graviscan:mark-job-recorded', (_event, jobKey) =>
-    wrapHandler(() => {
-      sessionHandlers.markJobRecorded(sessionFns, jobKey);
-      return Promise.resolve();
-    })()
-  );
-
   ipcMain.handle('graviscan:cancel-scan', () =>
     wrapHandler(() =>
       sessionHandlers.cancelScan(

@@ -95,7 +95,6 @@ describe('GraviScan wiring module', () => {
       expect(_resetWiringState).toBeDefined();
       expect(typeof graviSessionFns.getScanSession).toBe('function');
       expect(typeof graviSessionFns.setScanSession).toBe('function');
-      expect(typeof graviSessionFns.markScanJobRecorded).toBe('function');
     });
   });
 
@@ -182,66 +181,6 @@ describe('GraviScan wiring module', () => {
         isActive: true,
         jobs: {},
       });
-    });
-
-    it('markScanJobRecorded updates job status', () => {
-      graviSessionFns.setScanSession({
-        isActive: true,
-        jobs: { 'scanner1:00': { status: 'complete' } },
-      } as any);
-
-      graviSessionFns.markScanJobRecorded('scanner1:00');
-      expect(
-        (graviSessionFns.getScanSession() as any).jobs['scanner1:00'].status
-      ).toBe('recorded');
-    });
-
-    it('markScanJobRecorded ignores unknown key', () => {
-      graviSessionFns.setScanSession({
-        isActive: true,
-        jobs: { 'scanner1:00': { status: 'complete' } },
-      } as any);
-
-      graviSessionFns.markScanJobRecorded('nonexistent:99');
-      expect(
-        (graviSessionFns.getScanSession() as any).jobs['scanner1:00'].status
-      ).toBe('complete');
-    });
-
-    it('markScanJobRecorded does not pollute Object.prototype via a "__proto__" key (prototype-pollution guard, review-pr round 5 follow-up)', () => {
-      graviSessionFns.setScanSession({
-        isActive: true,
-        jobs: { 'scanner1:00': { status: 'complete' } },
-      } as any);
-
-      graviSessionFns.markScanJobRecorded('__proto__');
-
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      expect((Object.prototype as any).status).toBeUndefined();
-      // A brand-new plain object must not have inherited a "status" field.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      expect(({} as any).status).toBeUndefined();
-    });
-
-    it('markScanJobRecorded does not pollute Object.prototype via a "constructor" key', () => {
-      graviSessionFns.setScanSession({
-        isActive: true,
-        jobs: { 'scanner1:00': { status: 'complete' } },
-      } as any);
-
-      expect(() =>
-        graviSessionFns.markScanJobRecorded('constructor')
-      ).not.toThrow();
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      expect((Object.prototype.constructor as any).status).toBeUndefined();
-    });
-
-    it('markScanJobRecorded no-ops when scanSession is null', () => {
-      expect(graviSessionFns.getScanSession()).toBeNull();
-      expect(() =>
-        graviSessionFns.markScanJobRecorded('scanner1:00')
-      ).not.toThrow();
-      expect(graviSessionFns.getScanSession()).toBeNull();
     });
 
     it('setScanSession(null) clears state', () => {

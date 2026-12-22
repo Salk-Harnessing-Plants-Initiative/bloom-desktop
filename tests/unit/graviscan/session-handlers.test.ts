@@ -63,7 +63,6 @@ function createMockSessionFns() {
   return {
     getScanSession: vi.fn().mockReturnValue(null),
     setScanSession: vi.fn(),
-    markScanJobRecorded: vi.fn(),
   };
 }
 
@@ -71,7 +70,6 @@ function createMockSessionFns() {
 import {
   startScan,
   getScanStatus,
-  markJobRecorded,
   cancelScan,
   retryScanner,
 } from '../../../src/main/graviscan/session-handlers';
@@ -414,14 +412,6 @@ describe('session-handlers', () => {
       expect(result.isActive).toBe(true);
       expect(result.experimentId).toBe('exp-1');
       expect(result.jobs).toBeDefined();
-    });
-  });
-
-  describe('markJobRecorded', () => {
-    it('should delegate to injected markScanJobRecorded', () => {
-      markJobRecorded(sessionFns, 's1:00');
-
-      expect(sessionFns.markScanJobRecorded).toHaveBeenCalledWith('s1:00');
     });
   });
 

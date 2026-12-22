@@ -130,7 +130,7 @@ import type {
  * Hand-duplicated mirrors of shapes declared in
  * `src/main/graviscan/start-scan-paths.ts` (`StartScanPathRequest`, the
  * Start Scan request), `src/main/graviscan/session-handlers.ts`
- * (`startScan`/`markJobRecorded`/`cancelScan`'s return shapes) and
+ * (`startScan`/`cancelScan`'s return shapes) and
  * `src/main/graviscan/image-handlers.ts` (`getOutputDir`'s return shape).
  * Not imported directly — this file is shared code, and shared code may
  * not import from `main/graviscan/` (mode-specific; the
@@ -950,11 +950,6 @@ export interface GraviAPI {
   getScanStatus: () => Promise<
     | { success: true; data: GetScanStatusResult }
     | { success: false; error: string }
-  >;
-  markJobRecorded: (
-    jobKey: string
-  ) => Promise<
-    { success: true; data: undefined } | { success: false; error: string }
   >;
   cancelScan: () => Promise<
     | { success: true; data: GraviStartOrCancelScanResult }

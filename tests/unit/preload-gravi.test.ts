@@ -49,7 +49,6 @@ describe('preload gravi namespace', () => {
       'resetUsb',
       'startScan',
       'getScanStatus',
-      'markJobRecorded',
       'cancelScan',
       'getOutputDir',
       'readScanImage',
