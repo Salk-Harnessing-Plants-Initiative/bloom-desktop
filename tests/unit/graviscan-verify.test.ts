@@ -43,6 +43,21 @@ describe('plateCheckStatus', () => {
   it('is incorrect when the detected plate is another plate', () => {
     expect(plateCheckStatus('p2', 'p1', false)).toBe('incorrect');
   });
+
+  // The handler lowercases the plate id it finds from the QR codes, while
+  // assigned plate ids keep their case (the rig's are e.g. Plate_13,
+  // PLATE_009). A correctly placed plate must still be verified.
+  it.each([
+    ['plate_13', 'Plate_13'],
+    ['plate_009', 'PLATE_009'],
+    ['PLATE_009', 'plate_009'],
+  ])('is verified when %s matches %s apart from case', (detected, assigned) => {
+    expect(plateCheckStatus(detected, assigned, false)).toBe('verified');
+  });
+
+  it('is still incorrect for a different plate in another case', () => {
+    expect(plateCheckStatus('plate_14', 'Plate_13', false)).toBe('incorrect');
+  });
 });
 
 describe('detectSwaps', () => {
@@ -60,6 +75,16 @@ describe('detectSwaps', () => {
       plateIndex: '01',
       assignedPlateId: 'p2',
     });
+  });
+
+  it('pairs them when the detected ids are lowercase and the assigned ones are not', () => {
+    const swaps = detectSwaps([
+      result('00', 'Plate_13', 'plate_14', 'incorrect'),
+      result('01', 'Plate_14', 'plate_13', 'incorrect'),
+    ]);
+    expect(swaps).toHaveLength(1);
+    expect(swaps[0].position1.assignedPlateId).toBe('Plate_13');
+    expect(swaps[0].position2.assignedPlateId).toBe('Plate_14');
   });
 
   it('does not pair a wrong plate with no partner', () => {

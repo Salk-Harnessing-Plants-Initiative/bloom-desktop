@@ -42,6 +42,15 @@ export interface DetectedSwap {
 type Db = Pick<PrismaClient, 'graviScanPlateAssignment'>;
 
 /**
+ * Whether two plate ids name the same plate. Case is ignored: the handler
+ * lowercases the plate id it finds from the QR codes (metadata files differ
+ * in case), while assigned ids keep theirs, e.g. Plate_13 or PLATE_009.
+ */
+export function samePlate(a: string | null, b: string | null): boolean {
+  return a !== null && b !== null && a.toLowerCase() === b.toLowerCase();
+}
+
+/**
  * Status of one plate whose QR codes were read and looked up.
  * `detectedPlateId` is null when none of the codes matched a plate.
  */
@@ -55,7 +64,7 @@ export function plateCheckStatus(
     return 'needs_review';
   }
   if (!detectedPlateId) return 'unreadable';
-  if (detectedPlateId === assignedPlateId) return 'verified';
+  if (samePlate(detectedPlateId, assignedPlateId)) return 'verified';
   return 'incorrect';
 }
 
@@ -73,8 +82,8 @@ export function detectSwaps(results: PlateCheckResult[]): DetectedSwap[] {
     const match = incorrect.find(
       (other) =>
         other !== result &&
-        other.detectedPlateId === result.assignedPlateId &&
-        result.detectedPlateId === other.assignedPlateId
+        samePlate(other.detectedPlateId, result.assignedPlateId) &&
+        samePlate(result.detectedPlateId, other.assignedPlateId)
     );
     if (!match) continue;
 
