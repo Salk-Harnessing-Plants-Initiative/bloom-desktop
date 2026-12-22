@@ -1426,4 +1426,47 @@ describe('useScanSession', () => {
       status: 'verified',
     });
   });
+
+  it('opened during the QR check, shows the results sent before it opened, from verify-complete (#506 review)', async () => {
+    getScanStatus.mockResolvedValue({
+      success: true,
+      data: {
+        isActive: false,
+        lastSession: {
+          sessionId: 'sess-1',
+          experimentId: 'exp-1',
+          waveNumber: 0,
+          outcome: 'completed',
+          verifying: true,
+          verification: null,
+        },
+      },
+    });
+    const { result } = renderHook(() => useScanSession(baseParams()), {
+      wrapper: wedgeWrapper,
+    });
+    await waitFor(() =>
+      expect(result.current.verificationStatus).toBe('verifying')
+    );
+    // sc-1:00's own verify-result was sent before the page opened.
+    fire('verify-result', {
+      scannerId: 'sc-1',
+      plateIndex: '01',
+      status: 'verified',
+    });
+    fire('verify-complete', {
+      results: [
+        { scannerId: 'sc-1', plateIndex: '00', status: 'mismatch' },
+        { scannerId: 'sc-1', plateIndex: '01', status: 'verified' },
+      ],
+      swaps: [],
+    });
+    expect(result.current.verificationStatus).toBe('complete');
+    expect(result.current.verificationResults['sc-1:00']).toMatchObject({
+      status: 'mismatch',
+    });
+    expect(result.current.verificationResults['sc-1:01']).toMatchObject({
+      status: 'verified',
+    });
+  });
 });

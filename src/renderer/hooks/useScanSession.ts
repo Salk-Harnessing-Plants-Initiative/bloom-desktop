@@ -196,7 +196,7 @@ type Action =
     }
   | { type: 'VERIFY_STARTED' }
   | { type: 'VERIFY_RESULT'; payload: QRVerifyPlateResult }
-  | { type: 'VERIFY_COMPLETE' }
+  | { type: 'VERIFY_COMPLETE'; payload: QRVerifyPlateResult[] }
   | { type: 'VERIFY_RESTORED'; payload: QRVerifyPlateResult[] };
 
 function reducer(state: ScanState, action: Action): ScanState {
@@ -315,7 +315,17 @@ function reducer(state: ScanState, action: Action): ScanState {
         },
       };
     case 'VERIFY_COMPLETE':
-      return { ...state, verificationStatus: 'complete' };
+      // Carries every result, including any sent before the page opened.
+      return {
+        ...state,
+        verificationStatus: 'complete',
+        verificationResults: {
+          ...state.verificationResults,
+          ...Object.fromEntries(
+            action.payload.map((r) => [jobKey(r.scannerId, r.plateIndex), r])
+          ),
+        },
+      };
     case 'VERIFY_RESTORED':
       return {
         ...state,
@@ -543,8 +553,11 @@ export function useScanSession(
     const cleanupVerifyResult = gravi.onVerifyResult((r) =>
       dispatch({ type: 'VERIFY_RESULT', payload: r })
     );
-    const cleanupVerifyComplete = gravi.onVerifyComplete(() =>
-      dispatch({ type: 'VERIFY_COMPLETE' })
+    const cleanupVerifyComplete = gravi.onVerifyComplete((data) =>
+      dispatch({
+        type: 'VERIFY_COMPLETE',
+        payload: Array.isArray(data?.results) ? data.results : [],
+      })
     );
 
     const cleanupStarted = gravi.onScanStarted(() => {
