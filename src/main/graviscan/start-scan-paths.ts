@@ -20,6 +20,7 @@ import {
   formatScanTimestamp,
   sanitizeExpName,
 } from './scan-filename';
+import { isTransplantDate, normalizeTransplantDate } from './transplant-date';
 
 /** First cycle of a session; the coordinator sets it for later cycles. */
 const FIRST_CYCLE = 1;
@@ -92,22 +93,6 @@ export type StartScanPlate = PlateConfig & {
   transplant_date?: string | null;
   custom_note?: string | null;
 };
-
-/** `null`, a string that parses as a date, or a `Date`; anything else is not. */
-function isTransplantDate(value: unknown): boolean {
-  if (value === undefined || value === null) return true;
-  if (value instanceof Date) return !Number.isNaN(value.getTime());
-  return typeof value === 'string' && !Number.isNaN(Date.parse(value));
-}
-
-/** A plate's transplant date as "YYYY-MM-DD" (a `Date` is converted), or null. */
-export function normalizeTransplantDate(
-  value: string | Date | null | undefined
-): string | null {
-  if (value === undefined || value === null) return null;
-  if (value instanceof Date) return value.toISOString().slice(0, 10);
-  return value;
-}
 
 function isOptionalText(value: unknown): boolean {
   return value === undefined || value === null || typeof value === 'string';

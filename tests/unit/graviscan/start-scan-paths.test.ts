@@ -193,6 +193,29 @@ describe('buildStartScanPlan', () => {
     expect(plan.scanners[0].plates[0].transplant_date).toBe('2026-08-01');
   });
 
+  it('keeps only the date part of a transplant date with a time and time zone (#506 review, item 14)', async () => {
+    const plan = await buildStartScanPlan(
+      deps(),
+      request({
+        scanners: [
+          {
+            scannerId: 'scanner-a',
+            saneName: 'epkowa:a',
+            plates: [
+              {
+                ...plate('00'),
+                // 23:30 in California is already 08-02 in UTC.
+                transplant_date: '2026-08-01T23:30:00-07:00',
+              },
+            ],
+          },
+        ],
+      })
+    );
+    if ('error' in plan) throw new Error(plan.error);
+    expect(plan.scanners[0].plates[0].transplant_date).toBe('2026-08-01');
+  });
+
   it('keeps the plate barcode', async () => {
     const plan = await buildStartScanPlan(
       deps(),
@@ -325,6 +348,15 @@ describe('buildStartScanPlan', () => {
     it.each([
       ['a transplant date that is not a date', { transplant_date: 'soon' }],
       ['a transplant date that is a number', { transplant_date: 42 }],
+      [
+        'a transplant date that is not YYYY-MM-DD (#506 review, item 14)',
+        { transplant_date: '08/01/2026' },
+      ],
+      ['a transplant date written out', { transplant_date: 'Aug 1, 2026' }],
+      [
+        'a transplant date that is not a day',
+        { transplant_date: '2026-02-30' },
+      ],
       ['a note that is not text', { custom_note: 42 }],
       ['a barcode that is not text', { plate_barcode: 42 }],
     ])('%s', async (_label, fields) => {
