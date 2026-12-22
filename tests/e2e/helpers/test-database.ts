@@ -24,7 +24,7 @@ export const TEMPLATE_DB_PATHS: Record<TemplateKind, string> = {
   migrations: path.join(__dirname, '..', '.template', 'migrations.db'),
 };
 
-const SQLITE_SIDE_FILES = ['-journal', '-wal', '-shm'];
+export const SQLITE_SIDE_FILES = ['-journal', '-wal', '-shm'];
 
 /**
  * Replace `dbPath` with a fresh copy of a template database. Call it before
