@@ -10,10 +10,17 @@
  *
  * SOLUTION: Wait for the process to actually exit before proceeding.
  *
- * See: openspec/changes/fix-e2e-test-cleanup-race-condition/proposal.md
+ * `electronApp.close()` can also never return, when the app hangs while
+ * quitting. That held a test's afterEach past Playwright's 60 s limit and
+ * failed a whole CI shard although every test passed. So close() is given
+ * ELECTRON_CLOSE_TIMEOUT_MS, then the process is checked and force-killed
+ * like any other that doesn't exit in time.
  */
 
 import { ElectronApplication } from '@playwright/test';
+
+/** How long to wait for electronApp.close() before moving on to the PID check. */
+export const ELECTRON_CLOSE_TIMEOUT_MS = 15_000;
 
 /**
  * Safely close an Electron app and wait for the process to fully terminate.
@@ -29,9 +36,15 @@ export async function closeElectronApp(
     timeout?: number;
     /** Whether to log progress (default: false) */
     verbose?: boolean;
+    /** Timeout in ms to wait for electronApp.close() (default: ELECTRON_CLOSE_TIMEOUT_MS) */
+    closeTimeout?: number;
   } = {}
 ): Promise<void> {
-  const { timeout = 5000, verbose = false } = options;
+  const {
+    timeout = 5000,
+    verbose = false,
+    closeTimeout = ELECTRON_CLOSE_TIMEOUT_MS,
+  } = options;
 
   if (!electronApp) {
     if (verbose) console.log('[Cleanup] No Electron app to close');
@@ -43,8 +56,15 @@ export async function closeElectronApp(
     const pid = electronApp.process()?.pid;
     if (verbose) console.log(`[Cleanup] Closing Electron app (PID: ${pid})`);
 
-    // Request graceful close
-    await electronApp.close();
+    // Request graceful close, but don't wait forever: if the app hangs while
+    // quitting, fall through to the PID check below, which force-kills it.
+    const closed = await closeWithin(electronApp, closeTimeout);
+    if (!closed) {
+      // Always logged: a quit that hangs is an app problem worth seeing in CI.
+      console.warn(
+        `[Cleanup] electronApp.close() did not finish within ${closeTimeout}ms; checking the process instead`
+      );
+    }
 
     // Wait for process to actually exit
     if (pid) {
@@ -68,6 +88,30 @@ export async function closeElectronApp(
   // resource contention (port conflicts, file locks, IPC channel issues).
   // 500ms is sufficient for both local and slower CI runners.
   await sleep(500);
+}
+
+/**
+ * Call electronApp.close() and wait at most `ms` for it.
+ *
+ * @returns true if close() finished in time, false if it timed out. A close()
+ *   that rejects rethrows, for the caller's catch.
+ */
+async function closeWithin(
+  electronApp: ElectronApplication,
+  ms: number
+): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  const finished = electronApp.close().then(() => true as const);
+  // Don't leave a late rejection unhandled once we've stopped waiting.
+  finished.catch((): void => undefined);
+  try {
+    return await Promise.race([finished, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

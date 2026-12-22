@@ -30,130 +30,60 @@
  * Related: Issue #58, openspec/changes/renderer-database-ipc-testing/
  */
 
-import {
-  test,
-  expect,
-  _electron as electron,
-  ElectronApplication,
-  Page,
-} from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
 import * as path from 'path';
-import * as fs from 'fs';
-import { execSync } from 'child_process';
-import { closeElectronApp } from './helpers/electron-cleanup';
 import {
   createTestBloomConfig,
   cleanupTestBloomConfig,
 } from './helpers/bloom-config';
+import {
+  closeSharedApp,
+  launchSharedApp,
+  resetSharedApp,
+  SharedApp,
+} from './helpers/shared-app';
 import type { ElectronAPI } from '../../src/types/electron';
-
-// Import electron path
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const electronPath: string = require('electron');
 
 // Type definition for window object with electron API
 interface WindowWithElectron extends Window {
   electron: ElectronAPI;
 }
 
-let electronApp: ElectronApplication;
+let app: SharedApp | undefined;
 let window: Page;
 let prisma: PrismaClient;
 
 // Test database path for renderer IPC tests
 const TEST_DB_PATH = path.join(__dirname, 'renderer-ipc-test.db');
-const TEST_DB_URL = `file:${TEST_DB_PATH}`;
 
 /**
- * Helper: Launch Electron app with test database
+ * Launch the app once for the whole file (see helpers/shared-app.ts). Every
+ * test here calls IPC handlers and reads the database; none needs a fresh
+ * main process.
  */
-async function launchElectronApp() {
-  const appRoot = path.join(__dirname, '../..');
-
-  // Build args for Electron
-  const args = [path.join(appRoot, '.webpack/main/index.js')];
-  if (process.platform === 'linux' && process.env.CI === 'true') {
-    args.push('--no-sandbox');
-  }
-
-  // Launch Electron with test database URL
-  electronApp = await electron.launch({
-    executablePath: electronPath,
-    args,
-    cwd: appRoot,
-    env: {
-      ...process.env,
-      BLOOM_DATABASE_URL: TEST_DB_URL,
-      NODE_ENV: 'test',
-    } as Record<string, string>,
-  });
-
-  // Get the main window
-  const windows = await electronApp.windows();
-  window = windows.find((w) => w.url().includes('localhost')) || windows[0];
-
-  // Wait for window to be ready
-  await window.waitForLoadState('domcontentloaded', { timeout: 30000 });
-}
-
-/**
- * Test setup: Create fresh database and launch app
- */
-test.beforeEach(async () => {
+test.beforeAll(async () => {
   // Create minimal ~/.bloom/.env to prevent Machine Config redirect
   createTestBloomConfig();
-
-  // Clean up any existing test database
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  // Create Prisma client for direct database access
-  prisma = new PrismaClient({
-    datasources: {
-      db: {
-        url: TEST_DB_URL,
-      },
-    },
-  });
-
-  // Connect to database
-  await prisma.$connect();
-
-  // Create the test database file and apply schema
-  const appRoot = path.join(__dirname, '../..');
-  execSync('npx prisma db push --skip-generate', {
-    cwd: appRoot,
-    env: {
-      ...process.env,
-      BLOOM_DATABASE_URL: TEST_DB_URL,
-    },
-    stdio: 'pipe',
-  });
-
-  // Launch Electron app
-  await launchElectronApp();
+  app = await launchSharedApp({ dbPath: TEST_DB_PATH });
+  ({ window, prisma } = app);
 });
 
 /**
- * Test teardown: Clean up resources
+ * Before each test: empty the database, clear the session, reload the page.
  */
-test.afterEach(async () => {
-  // Disconnect from database
-  if (prisma) {
-    await prisma.$disconnect();
-  }
+test.beforeEach(async () => {
+  if (!app) throw new Error('The app failed to launch in beforeAll');
+  await resetSharedApp(app);
+});
 
-  // Close Electron app and wait for process to fully terminate
-  await closeElectronApp(electronApp);
-
-  // Clean up test database
-  if (fs.existsSync(TEST_DB_PATH)) {
-    fs.unlinkSync(TEST_DB_PATH);
-  }
-
-  // Clean up test ~/.bloom/.env (restores original if there was one)
+/**
+ * After the file: close the app, delete the test database, and restore
+ * ~/.bloom/.env.
+ */
+test.afterAll(async () => {
+  await closeSharedApp(app);
+  app = undefined;
   cleanupTestBloomConfig();
 });
 
