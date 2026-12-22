@@ -54,20 +54,31 @@ export function sessionNotSavedMessage(reason: string): string {
  * End `session` once: clear the current session unless a newer one has
  * replaced it, then run `onSessionEnd`. Later calls for the same session
  * (for example the scan finishing after a cancel) do nothing.
+ *
+ * Returns when `onSessionEnd` has finished; it never rejects. Most callers
+ * don't wait; quitting does, so the session row is closed before the
+ * database is.
  */
 export function endScanSession(
   sessionFns: SessionFns,
   session: ScanSessionState | null,
   outcome: SessionOutcome,
   hooks?: StartScanHooks
-): void {
-  if (!session || session.ended) return;
+): Promise<void> {
+  if (!session || session.ended) return Promise.resolve();
   session.ended = true;
   const current = sessionFns.getScanSession();
   if (!current || current === session) {
     sessionFns.setScanSession(null);
   }
-  void hooks?.onSessionEnd?.(session, outcome);
+  return Promise.resolve()
+    .then(() => hooks?.onSessionEnd?.(session, outcome))
+    .catch((error) => {
+      console.error(
+        '[GraviScan] Saving the end of the session failed:',
+        error instanceof Error ? error.message : 'Unknown error'
+      );
+    });
 }
 
 /**

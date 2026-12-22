@@ -427,6 +427,7 @@ describe('session-handlers', () => {
 
   describe('cancelScan', () => {
     it('should call cancelAll and shutdown then clear session', async () => {
+      sessionFns.getScanSession.mockReturnValue({ jobs: {} });
       const result = await cancelScan(coordinator, sessionFns);
 
       expect(result.success).toBe(true);
@@ -446,6 +447,7 @@ describe('session-handlers', () => {
       coordinator = createMockCoordinator({
         shutdown: vi.fn().mockRejectedValue(new Error('SANE device busy')),
       } as any);
+      sessionFns.getScanSession.mockReturnValue({ jobs: {} });
 
       const result = await cancelScan(coordinator, sessionFns);
 

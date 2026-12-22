@@ -554,11 +554,17 @@ export async function shutdownGraviScan(): Promise<void> {
     _coordinatorCreating = null;
   }
 
-  // Shut down coordinator if active
-  if (scanCoordinator) {
+  // End a running session as cancelled (so it isn't saved as completed and
+  // QR-checked while the database closes), then shut down the coordinator.
+  if (scanCoordinator || scanSession) {
     console.log('Shutting down GraviScan coordinator...');
     try {
-      await scanCoordinator.shutdown();
+      const { stopScanSession } = await import('./session-handlers');
+      await stopScanSession(
+        scanCoordinator,
+        graviSessionFns,
+        _recording?.sessionRecords.hooks
+      );
     } catch (coordErr) {
       console.error('Error shutting down coordinator:', coordErr);
     }

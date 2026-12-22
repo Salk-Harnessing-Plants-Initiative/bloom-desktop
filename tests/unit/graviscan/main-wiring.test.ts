@@ -993,7 +993,10 @@ describe('GraviScan wiring module', () => {
       const shutdownFn = vi.fn().mockResolvedValue(undefined);
       vi.mocked(ScanCoordinator).mockImplementationOnce(() => {
         const emitter = new EventEmitter();
-        return Object.assign(emitter, { shutdown: shutdownFn }) as any;
+        return Object.assign(emitter, {
+          shutdown: shutdownFn,
+          cancelAll: vi.fn(),
+        }) as any;
       });
 
       await getOrCreateCoordinator();
@@ -1016,7 +1019,10 @@ describe('GraviScan wiring module', () => {
         .mockRejectedValue(new Error('shutdown failed'));
       vi.mocked(ScanCoordinator).mockImplementationOnce(() => {
         const emitter = new EventEmitter();
-        return Object.assign(emitter, { shutdown: shutdownFn }) as any;
+        return Object.assign(emitter, {
+          shutdown: shutdownFn,
+          cancelAll: vi.fn(),
+        }) as any;
       });
 
       await getOrCreateCoordinator();
@@ -1036,7 +1042,10 @@ describe('GraviScan wiring module', () => {
       const shutdownFn = vi.fn().mockResolvedValue(undefined);
       vi.mocked(ScanCoordinator).mockImplementationOnce(() => {
         const emitter = new EventEmitter();
-        return Object.assign(emitter, { shutdown: shutdownFn }) as any;
+        return Object.assign(emitter, {
+          shutdown: shutdownFn,
+          cancelAll: vi.fn(),
+        }) as any;
       });
 
       // Start creation (sets _coordinatorCreating) and shutdown concurrently

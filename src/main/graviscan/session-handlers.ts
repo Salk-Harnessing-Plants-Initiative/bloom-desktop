@@ -351,20 +351,63 @@ export async function cancelScan(
       return { success: false, error: 'ScanCoordinator not initialized' };
     }
 
+    // End the session as cancelled BEFORE stopping the scanners: stopping
+    // them makes the running scan finish normally, which would otherwise
+    // end it as completed and run the QR check on a partial set of plates.
+    void endScanSession(sessionFns, session, 'cancelled', hooks);
     coordinator.cancelAll();
     await coordinator.shutdown();
-    endScanSession(sessionFns, session, 'cancelled', hooks);
-    sessionFns.setScanSession(null);
 
     return { success: true };
   } catch (error) {
-    // Always clear session — even if shutdown fails, the scan is cancelled
-    endScanSession(sessionFns, session, 'cancelled', hooks);
-    sessionFns.setScanSession(null);
+    // Always end the session — even if shutdown fails, the scan is cancelled
+    void endScanSession(sessionFns, session, 'cancelled', hooks);
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Cancel failed',
     };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// stopScanSession (app quit)
+// ---------------------------------------------------------------------------
+
+/** How long quitting waits for a stopped session's end to be saved. */
+export const SESSION_END_SAVE_TIMEOUT_MS = 10_000;
+
+/**
+ * Stop GraviScan when the app quits. A running session is ended as
+ * cancelled first (as `cancelScan` does), the scanners are stopped, and the
+ * session's end is given up to `SESSION_END_SAVE_TIMEOUT_MS` to be saved, so
+ * its row is closed before the database is. A failure to stop the scanners
+ * is passed on to the caller, after that wait.
+ */
+export async function stopScanSession(
+  coordinator: ScanCoordinatorLike | null,
+  sessionFns: SessionFns,
+  hooks?: StartScanHooks
+): Promise<void> {
+  const ended = endScanSession(
+    sessionFns,
+    sessionFns.getScanSession(),
+    'cancelled',
+    hooks
+  );
+  try {
+    if (coordinator) {
+      coordinator.cancelAll();
+      await coordinator.shutdown();
+    }
+  } finally {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      ended,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, SESSION_END_SAVE_TIMEOUT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
   }
 }
 

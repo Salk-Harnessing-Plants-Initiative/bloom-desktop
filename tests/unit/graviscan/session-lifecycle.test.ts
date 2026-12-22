@@ -15,6 +15,7 @@ vi.mock('../../../src/main/graviscan/scan-logger', () => ({
 import {
   startScan,
   cancelScan,
+  stopScanSession,
   getScanStatus,
 } from '../../../src/main/graviscan/session-handlers';
 import {
@@ -223,6 +224,71 @@ describe('startScan with session hooks', () => {
     expect(h.onSessionEnd).toHaveBeenCalledTimes(1);
     expect(h.onSessionEnd.mock.calls[0][1]).toBe('cancelled');
     expect(fns.getScanSession()).toBeNull();
+  });
+});
+
+describe('stopping a session (#506 review, item 1)', () => {
+  let fns: ReturnType<typeof sessionStore>;
+  beforeEach(() => {
+    fns = sessionStore();
+  });
+
+  /**
+   * A coordinator whose cancelAll() / shutdown() really ends the running
+   * scan, as the real one does: scanOnce/scanInterval then resolve normally.
+   */
+  function stoppableCoordinator() {
+    let finish!: () => void;
+    const c = coordinator(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+    );
+    c.cancelAll.mockImplementation(() => finish?.());
+    c.shutdown.mockImplementation(async () => finish?.());
+    return c;
+  }
+
+  it('Cancel records the session as cancelled, although stopping the scanners ends the scan', async () => {
+    const c = stoppableCoordinator();
+    const h = hooks();
+    await startScan(c, sessionParams, fns, vi.fn(), h);
+
+    await cancelScan(c, fns, h);
+    await flush();
+
+    expect(h.onSessionEnd).toHaveBeenCalledTimes(1);
+    expect(h.onSessionEnd.mock.calls[0][1]).toBe('cancelled');
+    expect(fns.getScanSession()).toBeNull();
+  });
+
+  it('quitting records a running session as cancelled, and waits for its end to be saved', async () => {
+    const c = stoppableCoordinator();
+    let saved = false;
+    const h = hooks();
+    h.onSessionEnd.mockImplementation(async () => {
+      await flush();
+      saved = true;
+    });
+    await startScan(c, sessionParams, fns, vi.fn(), h);
+
+    await stopScanSession(c, fns, h);
+
+    expect(h.onSessionEnd).toHaveBeenCalledTimes(1);
+    expect(h.onSessionEnd.mock.calls[0][1]).toBe('cancelled');
+    expect(saved).toBe(true);
+    expect(c.shutdown).toHaveBeenCalled();
+  });
+
+  it('quitting with no session only stops the scanners', async () => {
+    const c = stoppableCoordinator();
+    const h = hooks();
+
+    await stopScanSession(c, fns, h);
+
+    expect(h.onSessionEnd).not.toHaveBeenCalled();
+    expect(c.shutdown).toHaveBeenCalled();
   });
 });
 
