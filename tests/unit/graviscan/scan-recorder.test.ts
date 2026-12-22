@@ -387,3 +387,110 @@ describe('row times (grid-complete)', () => {
     expect(d.reportError).not.toHaveBeenCalled();
   });
 });
+
+describe('writes that finish after the session has moved on (#506 review)', () => {
+  /** A createScan that waits until `release()` is called. */
+  function heldCreateScan() {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const fn = vi.fn(async () => {
+      await gate;
+      return { success: true, data: { id: 'scan-1' } };
+    });
+    return { fn, release: () => release() };
+  }
+
+  it("item 2: a write that finishes after the next cycle started doesn't mark the new cycle's plate recorded", async () => {
+    const s = session();
+    const held = heldCreateScan();
+    const r = createScanRecorder(deps(s, { createScan: held.fn }));
+
+    const done = r.record(event());
+    // The next cycle starts while the write is held: its job is pending.
+    s.currentCycle = 4;
+    s.jobs['s1:00'].status = 'pending';
+    held.release();
+    await done;
+
+    expect(s.jobs['s1:00'].status).toBe('pending');
+  });
+
+  it("item 2: a failed write that finishes after the next cycle started doesn't fail the new cycle's plate", async () => {
+    const s = session();
+    let reject!: (e: Error) => void;
+    const createScan = vi.fn(
+      () =>
+        new Promise((_res, rej) => {
+          reject = rej;
+        })
+    );
+    const d = deps(s, { createScan });
+    const r = createScanRecorder(d);
+
+    const done = r.record(event());
+    await vi.waitFor(() => expect(createScan).toHaveBeenCalled());
+    s.currentCycle = 4;
+    s.jobs['s1:00'].status = 'pending';
+    reject(new Error('disk full'));
+    await done;
+
+    expect(s.jobs['s1:00'].status).toBe('pending');
+    expect(s.jobs['s1:00'].error).toBeUndefined();
+    expect(d.reportError).not.toHaveBeenCalled();
+    expect(d.reportSessionError).toHaveBeenCalledWith(
+      expect.stringContaining('disk full')
+    );
+  });
+
+  it("item 3: a row's times go to the session it belongs to, even if another session starts before they are written", async () => {
+    let current: any = session();
+    const held = heldCreateScan();
+    const d = deps(undefined, { createScan: held.fn });
+    d.getSession = () => current;
+    const r = createScanRecorder(d);
+
+    void r.record(event());
+    const times = r.recordRowTimes({
+      cycle: 3,
+      gridIndex: '00',
+      scanStartedAt: '2026-08-09T19:09:46.000Z',
+      scanEndedAt: '2026-08-09T19:11:20.000Z',
+    });
+    // A new session starts before the queued row times are written.
+    current = session({ sessionId: 'sess-2' });
+    held.release();
+    await times;
+
+    expect(d.updateRowTimes).toHaveBeenCalledWith(
+      expect.objectContaining({ session_id: 'sess-1' })
+    );
+  });
+
+  it('item 4: idle() also waits for writes queued after it was called', async () => {
+    const s = session();
+    const first = heldCreateScan();
+    let secondDone = false;
+    const createScan = vi
+      .fn()
+      .mockImplementationOnce(first.fn)
+      .mockImplementationOnce(async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        secondDone = true;
+        return { success: true, data: { id: 'scan-2' } };
+      });
+    const r = createScanRecorder(deps(s, { createScan }));
+
+    void r.record(event());
+    const idle = r.idle();
+    // The last plate's image arrives after idle() was called.
+    void r.record(
+      event({ plate_index: '00', path: fileFor(3, '20260809T191000') })
+    );
+    first.release();
+    await idle;
+
+    expect(secondDone).toBe(true);
+  });
+});

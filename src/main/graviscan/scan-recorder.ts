@@ -212,7 +212,14 @@ export function createScanRecorder(deps: ScanRecorderDeps): ScanRecorder {
       isCurrent: boolean;
     }
   ): Promise<void> {
-    const { imagePath, fileName, scannerId, plateIndex, isCurrent } = image;
+    const { imagePath, fileName, scannerId, plateIndex } = image;
+    // Whether the job still waits on this image when the write finishes.
+    // The next cycle may have started meanwhile and put the job back to
+    // pending; this write must then leave it alone (#314).
+    const stillCurrent = () =>
+      image.isCurrent &&
+      deps.getSession() === session &&
+      session.currentCycle === image.cycle;
     try {
       const created = await deps.createScan({
         experiment_id: session.experimentId,
@@ -249,12 +256,12 @@ export function createScanRecorder(deps: ScanRecorderDeps): ScanRecorder {
           box_status: 'pending',
         });
       }
-      if (isCurrent) job.status = 'recorded';
+      if (stillCurrent()) job.status = 'recorded';
     } catch (error) {
       const message =
         `Plate ${plateIndex}, cycle ${image.cycle}: ` +
         notRecordedMessage(fileName, errorText(error));
-      if (isCurrent) {
+      if (stillCurrent()) {
         job.status = 'error';
         job.error = message;
         deps.reportError(scannerId, plateIndex, message);
@@ -266,9 +273,23 @@ export function createScanRecorder(deps: ScanRecorderDeps): ScanRecorder {
     }
   }
 
-  async function recordRowTimesOne(event: GridCompleteEvent): Promise<void> {
+  /**
+   * Take in a row's times as soon as `grid-complete` arrives: the session is
+   * the one running now, not whichever is current when the write runs.
+   */
+  function acceptRowTimes(
+    event: GridCompleteEvent
+  ): (() => Promise<void>) | null {
     const session = deps.getSession();
-    if (!session || session.isTest || !session.sessionId) return;
+    if (!session || session.isTest || !session.sessionId) return null;
+    const sessionId = session.sessionId;
+    return () => writeRowTimes(sessionId, event);
+  }
+
+  async function writeRowTimes(
+    sessionId: string,
+    event: GridCompleteEvent
+  ): Promise<void> {
     const plateIndex = text(event.gridIndex);
     const started = isoTime(event.scanStartedAt);
     const ended = isoTime(event.scanEndedAt);
@@ -277,7 +298,7 @@ export function createScanRecorder(deps: ScanRecorderDeps): ScanRecorder {
     }
     try {
       await deps.updateRowTimes({
-        session_id: session.sessionId,
+        session_id: sessionId,
         plate_index: plateIndex,
         cycle_number: event.cycle,
         scan_started_at: started,
@@ -302,7 +323,18 @@ export function createScanRecorder(deps: ScanRecorderDeps): ScanRecorder {
       const task = accept(event);
       return task ? enqueue(task) : queue;
     },
-    recordRowTimes: (event) => enqueue(() => recordRowTimesOne(event)),
-    idle: () => queue,
+    recordRowTimes: (event) => {
+      const task = acceptRowTimes(event);
+      return task ? enqueue(task) : queue;
+    },
+    // Wait until the queue stays empty: writes queued while waiting (the
+    // last plate's image arriving just after the session ended) count too.
+    idle: async () => {
+      let seen: Promise<void>;
+      do {
+        seen = queue;
+        await seen;
+      } while (seen !== queue);
+    },
   };
 }
