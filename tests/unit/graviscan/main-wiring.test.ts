@@ -786,6 +786,8 @@ describe('GraviScan wiring module', () => {
           findFirst: vi.fn().mockResolvedValue(null),
           create: vi.fn().mockResolvedValue({ id: 'img-1' }),
         },
+        // Both rows are saved in one transaction, run here on the same fake.
+        $transaction: vi.fn((work: (tx: unknown) => unknown) => work(db)),
       } as any;
       await initGraviScan('graviscan', {} as any, db, () => null);
       const coordinator = await getOrCreateCoordinator();

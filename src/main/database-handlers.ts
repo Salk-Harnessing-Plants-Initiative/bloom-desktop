@@ -171,7 +171,8 @@ export interface GraviScanCreateInput {
  * the completion-time write.
  */
 export async function graviscansCreate(
-  db: Db,
+  // Only `graviScan` is used, so a transaction client works too.
+  db: Pick<Db, 'graviScan'>,
   data: Partial<GraviScanCreateInput> & Record<string, unknown>
 ): Promise<DatabaseResponse> {
   try {

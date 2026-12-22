@@ -38,8 +38,13 @@ function session(extra: Record<string, unknown> = {}) {
   } as any;
 }
 
+/**
+ * The recorder's deps. `saveScanWithImage` is built from the three mocks
+ * below the way scan-image-rows.ts does it (its transaction is tested
+ * against a real database in scan-image-rows-db.test.ts).
+ */
 function deps(s: any = session(), overrides: Record<string, unknown> = {}) {
-  return {
+  const d: any = {
     getSession: () => s,
     createScan: vi
       .fn()
@@ -52,7 +57,24 @@ function deps(s: any = session(), overrides: Record<string, unknown> = {}) {
     logProblem: vi.fn(),
     now: () => new Date('2026-08-09T19:15:01Z'),
     ...overrides,
-  } as any;
+  };
+  d.saveScanWithImage = async (data: unknown, imagePath: string) => {
+    const created = await d.createScan(data);
+    const scanId = created.data?.id;
+    if (!created.success || typeof scanId !== 'string') {
+      throw new Error(created.error ?? 'no row id returned');
+    }
+    if (!(await d.findImage(scanId, imagePath))) {
+      await d.createImage({
+        graviscan_id: scanId,
+        path: imagePath,
+        status: 'pending',
+        box_status: 'pending',
+      });
+    }
+    return { scanId };
+  };
+  return d;
 }
 
 const event = (extra: Record<string, unknown> = {}) => ({

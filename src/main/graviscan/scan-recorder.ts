@@ -4,7 +4,8 @@
  *
  * For each `scan-complete` of a job in the session it creates the image's
  * `GraviScan` row (upsert on session, scanner, plate and cycle) and its
- * `GraviImage` row (`pending` for Bloom upload and Box backup), then marks
+ * `GraviImage` row (`pending` for Bloom upload and Box backup), both in one
+ * transaction so a scan row is never left without its image row, then marks
  * the job recorded with its real saved path. The cycle comes from the file
  * name, so a late image from an earlier cycle keeps its own cycle (#503).
  *
@@ -17,17 +18,9 @@
  * plate; the next event is still recorded.
  */
 import * as path from 'path';
-import type { DatabaseResponse } from '../../types/database';
 import type { ScanSessionState } from '../../types/graviscan';
 import type { GraviScanCreateInput } from '../database-handlers';
 import { readStAndCycleFromScanFileName } from './scan-filename';
-
-export interface GraviImageCreateInput {
-  graviscan_id: string;
-  path: string;
-  status: 'pending';
-  box_status: 'pending';
-}
 
 export interface ScanRecorderDeps {
   /** The current session, or the one just ended if none is running. */
@@ -38,9 +31,14 @@ export interface ScanRecorderDeps {
    * to its own session by folder.
    */
   getPreviousSession?: () => ScanSessionState | null;
-  createScan: (data: GraviScanCreateInput) => Promise<DatabaseResponse>;
-  findImage: (graviscanId: string, imagePath: string) => Promise<unknown>;
-  createImage: (data: GraviImageCreateInput) => Promise<unknown>;
+  /**
+   * Save the scan row and its image row together (see scan-image-rows.ts);
+   * throws, saving neither, if either can't be saved.
+   */
+  saveScanWithImage: (
+    data: GraviScanCreateInput,
+    imagePath: string
+  ) => Promise<{ scanId: string }>;
   /** Log the problem and show it on the scan page for that plate. */
   reportError: (scannerId: string, plateIndex: string, message: string) => void;
   /** Log the problem and show it on the scan page, for no plate. */
@@ -221,41 +219,32 @@ export function createScanRecorder(deps: ScanRecorderDeps): ScanRecorder {
       deps.getSession() === session &&
       session.currentCycle === image.cycle;
     try {
-      const created = await deps.createScan({
-        experiment_id: session.experimentId,
-        phenotyper_id: session.phenotyperId,
-        scanner_id: scannerId,
-        plate_index: plateIndex,
-        wave_number: session.waveNumber,
-        session_id: session.sessionId,
-        cycle_number: image.cycle,
-        plate_barcode: job.plantBarcode,
-        transplant_date: job.transplantDate,
-        custom_note: job.customNote,
-        path: imagePath,
-        grid_mode: job.gridMode,
-        resolution:
-          typeof event.achieved_resolution === 'number'
-            ? event.achieved_resolution
-            : session.resolution,
-        format: 'tiff',
-        capture_date: now(),
-        // The row's own start time: a late image keeps its row's, not the
-        // current row's. The row's end is set when the row completes.
-        scan_started_at: stToIso(image.stTimestamp),
-      });
-      const scanId = (created.data as { id?: unknown } | undefined)?.id;
-      if (!created.success || typeof scanId !== 'string') {
-        throw new Error(created.error ?? 'no row id returned');
-      }
-      if (!(await deps.findImage(scanId, imagePath))) {
-        await deps.createImage({
-          graviscan_id: scanId,
+      await deps.saveScanWithImage(
+        {
+          experiment_id: session.experimentId,
+          phenotyper_id: session.phenotyperId,
+          scanner_id: scannerId,
+          plate_index: plateIndex,
+          wave_number: session.waveNumber,
+          session_id: session.sessionId,
+          cycle_number: image.cycle,
+          plate_barcode: job.plantBarcode,
+          transplant_date: job.transplantDate,
+          custom_note: job.customNote,
           path: imagePath,
-          status: 'pending',
-          box_status: 'pending',
-        });
-      }
+          grid_mode: job.gridMode,
+          resolution:
+            typeof event.achieved_resolution === 'number'
+              ? event.achieved_resolution
+              : session.resolution,
+          format: 'tiff',
+          capture_date: now(),
+          // The row's own start time: a late image keeps its row's, not the
+          // current row's. The row's end is set when the row completes.
+          scan_started_at: stToIso(image.stTimestamp),
+        },
+        imagePath
+      );
       if (stillCurrent()) job.status = 'recorded';
     } catch (error) {
       const message =

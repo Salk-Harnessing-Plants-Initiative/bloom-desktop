@@ -9,10 +9,10 @@ import type { BrowserWindow } from 'electron';
 import type { PrismaClient } from '@prisma/client';
 import type { ScanSessionState } from '../../types/graviscan';
 import {
-  graviscansCreate,
   graviscanSessionsComplete,
   graviscanSessionsCreate,
 } from '../database-handlers';
+import { saveScanWithImage } from './scan-image-rows';
 import { scanLog } from './scan-logger';
 import { createScanRecorder, type ScanRecorder } from './scan-recorder';
 import { createSessionRecords, type SessionRecords } from './session-records';
@@ -73,12 +73,8 @@ export function createGraviScanRecording(deps: {
   const recorder = createScanRecorder({
     getSession: () => deps.getScanSession() ?? lastEnded,
     getPreviousSession: () => lastEnded,
-    createScan: (data) => graviscansCreate(deps.db, { ...data }),
-    findImage: (graviscanId, imagePath) =>
-      deps.db.graviImage.findFirst({
-        where: { graviscan_id: graviscanId, path: imagePath },
-      }),
-    createImage: (data) => deps.db.graviImage.create({ data }),
+    saveScanWithImage: (data, imagePath) =>
+      saveScanWithImage(deps.db, { ...data }, imagePath),
     reportSessionError: (message) => {
       scanLog(`[GraviScan:RECORD] ${message}`);
       console.error('[GraviScan:RECORD]', message);
