@@ -1,8 +1,8 @@
 /**
  * Start/Cancel/continuous-mode controls, plus the small set of banners
  * that belong next to those controls: the unified session error (covers
- * the Cancel-rejection case, design.md Decision 1), the zero-interval
- * validation error (useContinuousMode.validate()), the predictive cadence
+ * the Cancel-rejection case, design.md Decision 1), the continuous-timing
+ * message (useContinuousMode.validate()), the predictive cadence
  * warning (design.md Decision 7), the already-accepted reactive
  * `overtime` banner, the abnormal-termination informational banner
  * (design.md Decision 5), and a non-blocking pre-start warning for an
@@ -10,10 +10,18 @@
  */
 import { useEffect, useState } from 'react';
 import type { UseScanSessionResult } from '../../hooks/useScanSession';
-import type { UseContinuousModeResult } from '../../hooks/useContinuousMode';
+import {
+  ENTER_TIMING_MESSAGE,
+  type UseContinuousModeResult,
+} from '../../hooks/useContinuousMode';
 import type { UseTestScanResult } from '../../hooks/useTestScan';
 import { CadenceWarningBanner } from './CadenceWarningBanner';
-import { MIN_SCAN_INTERVAL_MINUTES } from '../../../types/graviscan';
+import {
+  MAX_SCAN_DURATION_MINUTES,
+  MAX_SCAN_INTERVAL_MINUTES,
+  MIN_SCAN_DURATION_MINUTES,
+  MIN_SCAN_INTERVAL_MINUTES,
+} from '../../../types/graviscan';
 
 export interface ScanControlSectionProps {
   scanSession: UseScanSessionResult;
@@ -25,8 +33,7 @@ export interface ScanControlSectionProps {
   startBlockedReason: string | null;
 }
 
-/** Shown greyed out in the empty Duration field; never used as a value. */
-const SUGGESTED_DURATION_MINUTES = 60;
+const LOCKED_HINT = 'Locked while a scan is in progress';
 
 /** An empty field is missing, not 0. */
 function minutesFrom(text: string): number | null {
@@ -64,9 +71,17 @@ export function ScanControlSection({
     if (!scanSession.isScanning) setOvertimeMs(null);
   }, [scanSession.isScanning]);
 
-  const intervalError = continuousMode.isContinuous
-    ? continuousMode.validate()
-    : null;
+  const intervalError = continuousMode.validate();
+
+  // While a scan starts or runs, the mode and timing are locked and show
+  // what the running scan uses (once known); no timing message then.
+  const locked = scanSession.isScanning || scanSession.isStarting;
+  const lockProps = locked
+    ? { disabled: true, title: LOCKED_HINT }
+    : { disabled: false };
+  const running = scanSession.isScanning ? scanSession.sessionSettings : null;
+  const shown = running ?? continuousMode;
+  const timingMessage = locked ? null : intervalError;
 
   // Start Scan and Test Scan block each other, including while either is
   // still being set up (#505). Both also wait for a cancel to finish
@@ -123,9 +138,17 @@ export function ScanControlSection({
         </div>
       )}
 
-      {intervalError && (
-        <div className="bg-red-50 border border-red-500 text-red-800 rounded p-2 text-sm">
-          {intervalError}
+      {timingMessage && (
+        <div
+          data-testid="timing-message"
+          className={
+            // A missing value is a prompt; a value out of range is an error.
+            timingMessage === ENTER_TIMING_MESSAGE
+              ? 'bg-amber-50 border border-amber-300 text-amber-800 rounded p-2 text-sm'
+              : 'bg-red-50 border border-red-500 text-red-800 rounded p-2 text-sm'
+          }
+        >
+          {timingMessage}
         </div>
       )}
 
@@ -150,6 +173,7 @@ export function ScanControlSection({
 
       {/* Only once the timing is complete and valid. */}
       {continuousMode.isContinuous &&
+        !locked &&
         !intervalError &&
         continuousMode.intervalMinutes !== null && (
           <CadenceWarningBanner
@@ -190,20 +214,23 @@ export function ScanControlSection({
         <label className="flex items-center gap-1">
           <input
             type="checkbox"
-            checked={continuousMode.isContinuous}
+            checked={shown.isContinuous}
+            {...lockProps}
             onChange={(e) => continuousMode.setIsContinuous(e.target.checked)}
           />
           Continuous scan
         </label>
-        {continuousMode.isContinuous && (
+        {shown.isContinuous && (
           <>
             <label className="flex items-center gap-1">
               Interval (minutes)
               <input
                 type="number"
-                min={0}
-                placeholder={`e.g. ${MIN_SCAN_INTERVAL_MINUTES}`}
-                value={continuousMode.intervalMinutes ?? ''}
+                min={MIN_SCAN_INTERVAL_MINUTES}
+                max={MAX_SCAN_INTERVAL_MINUTES}
+                step={1}
+                {...lockProps}
+                value={shown.intervalMinutes ?? ''}
                 onChange={(e) =>
                   continuousMode.setIntervalMinutes(minutesFrom(e.target.value))
                 }
@@ -213,9 +240,11 @@ export function ScanControlSection({
               Duration (minutes)
               <input
                 type="number"
-                min={0}
-                placeholder={`e.g. ${SUGGESTED_DURATION_MINUTES}`}
-                value={continuousMode.durationMinutes ?? ''}
+                min={MIN_SCAN_DURATION_MINUTES}
+                max={MAX_SCAN_DURATION_MINUTES}
+                step={1}
+                {...lockProps}
+                value={shown.durationMinutes ?? ''}
                 onChange={(e) =>
                   continuousMode.setDurationMinutes(minutesFrom(e.target.value))
                 }

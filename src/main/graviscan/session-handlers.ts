@@ -13,6 +13,12 @@ import type {
   ScanSessionJob,
   ScanSessionState,
 } from '../../types/graviscan';
+import {
+  MIN_SCAN_INTERVAL_MINUTES,
+  MAX_SCAN_INTERVAL_MINUTES,
+  MIN_SCAN_DURATION_MINUTES,
+  MAX_SCAN_DURATION_MINUTES,
+} from '../../types/graviscan';
 import { buildSaneName } from './scanner-handlers';
 import { scanLog } from './scan-logger';
 import { plannedPlatePath } from './scan-filename';
@@ -106,6 +112,45 @@ interface StartScanParams {
   };
 }
 
+const SECONDS_PER_MINUTE = 60;
+
+export const TIMING_OUT_OF_RANGE =
+  'Interval must be 3–120 minutes and duration 1–1,440 minutes.';
+
+function wholeSecondsBetween(
+  value: unknown,
+  minMinutes: number,
+  maxMinutes: number
+): boolean {
+  return (
+    Number.isInteger(value) &&
+    (value as number) >= minMinutes * SECONDS_PER_MINUTE &&
+    (value as number) <= maxMinutes * SECONDS_PER_MINUTE
+  );
+}
+
+/**
+ * The renderer refuses these too; this is the check that holds whatever
+ * it sends (NaN, Infinity, fractions, strings or values out of range).
+ */
+function isValidTiming(interval: {
+  intervalSeconds: unknown;
+  durationSeconds: unknown;
+}): boolean {
+  return (
+    wholeSecondsBetween(
+      interval.intervalSeconds,
+      MIN_SCAN_INTERVAL_MINUTES,
+      MAX_SCAN_INTERVAL_MINUTES
+    ) &&
+    wholeSecondsBetween(
+      interval.durationSeconds,
+      MIN_SCAN_DURATION_MINUTES,
+      MAX_SCAN_DURATION_MINUTES
+    )
+  );
+}
+
 // ---------------------------------------------------------------------------
 // startScan
 // ---------------------------------------------------------------------------
@@ -129,16 +174,8 @@ export async function startScan(
       return { success: false, error: 'Scan already in progress' };
     }
 
-    if (params.interval) {
-      if (
-        params.interval.intervalSeconds <= 0 ||
-        params.interval.durationSeconds <= 0
-      ) {
-        return {
-          success: false,
-          error: 'Interval and duration must be positive',
-        };
-      }
+    if (params.interval && !isValidTiming(params.interval)) {
+      return { success: false, error: TIMING_OUT_OF_RANGE };
     }
 
     // Build jobs map. Imports the canonical `ScanSessionJob` type rather

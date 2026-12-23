@@ -6,8 +6,6 @@ import { ScanControlSection } from '../../../src/renderer/components/graviscan/S
 import type { UseScanSessionResult } from '../../../src/renderer/hooks/useScanSession';
 import type { UseContinuousModeResult } from '../../../src/renderer/hooks/useContinuousMode';
 import type { UseTestScanResult } from '../../../src/renderer/hooks/useTestScan';
-import { useContinuousMode } from '../../../src/renderer/hooks/useContinuousMode';
-import type { ScannerPanelState } from '../../../src/types/graviscan';
 
 function scanSession(
   overrides: Partial<UseScanSessionResult> = {}
@@ -524,97 +522,5 @@ describe('ScanControlSection', () => {
     });
     expect(screen.getByRole('button', { name: 'Start Scan' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Test Scan' })).toBeEnabled();
-  });
-
-  // ── Continuous by default, with the real form state ────────────────────
-
-  describe('with the real continuous-mode state', () => {
-    const scanners: ScannerPanelState[] = Array.from({ length: 5 }, (_, i) => ({
-      scannerId: `sc-${i}`,
-      name: `Scanner ${i}`,
-      enabled: true,
-      isOnline: true,
-      isBusy: false,
-      state: 'idle',
-      progress: 0,
-      outputFilename: '',
-      gridMode: '4grid',
-      connectionStatus: 'ready',
-    }));
-
-    function Form() {
-      const mode = useContinuousMode({
-        scannerStates: scanners,
-        dpi: 1200,
-        regionMm: { width: 140, height: 140 },
-      });
-      return <ScanControlSection {...baseProps({ continuousMode: mode })} />;
-    }
-
-    const start = () => screen.getByRole('button', { name: 'Start Scan' });
-    const ENTER_BOTH = /enter an interval and a duration/i;
-
-    it('opens in continuous mode, with empty fields showing grey suggestions, and Start disabled', () => {
-      render(<Form />);
-      expect(
-        screen.getByRole('checkbox', { name: /continuous scan/i })
-      ).toBeChecked();
-      const interval = screen.getByLabelText(/interval/i);
-      const duration = screen.getByLabelText(/duration/i);
-      expect(interval).toHaveValue(null);
-      expect(duration).toHaveValue(null);
-      expect(interval).toHaveAttribute('placeholder', 'e.g. 3');
-      expect(duration).toHaveAttribute('placeholder', 'e.g. 60');
-      expect(start()).toBeDisabled();
-      expect(screen.getByText(ENTER_BOTH)).toBeInTheDocument();
-    });
-
-    it('enables Start once both values are positive, and disables it again when one is cleared', async () => {
-      const user = userEvent.setup();
-      render(<Form />);
-      await user.type(screen.getByLabelText(/interval/i), '30');
-      expect(start()).toBeDisabled();
-      await user.type(screen.getByLabelText(/duration/i), '60');
-      expect(start()).toBeEnabled();
-      expect(screen.queryByText(ENTER_BOTH)).not.toBeInTheDocument();
-
-      await user.clear(screen.getByLabelText(/duration/i));
-      expect(start()).toBeDisabled();
-      expect(screen.getByText(ENTER_BOTH)).toBeInTheDocument();
-    });
-
-    it('refuses a duration of 0', async () => {
-      const user = userEvent.setup();
-      render(<Form />);
-      await user.type(screen.getByLabelText(/interval/i), '30');
-      await user.type(screen.getByLabelText(/duration/i), '0');
-      expect(start()).toBeDisabled();
-      expect(screen.getByText(/more than 0 minutes/i)).toBeInTheDocument();
-    });
-
-    it('needs no timing for a single scan', async () => {
-      const user = userEvent.setup();
-      render(<Form />);
-      await user.click(
-        screen.getByRole('checkbox', { name: /continuous scan/i })
-      );
-      expect(screen.queryByLabelText(/interval/i)).not.toBeInTheDocument();
-      expect(start()).toBeEnabled();
-    });
-
-    it('shows no cadence warning until both values are filled in', async () => {
-      const user = userEvent.setup();
-      render(<Form />);
-      await user.type(screen.getByLabelText(/interval/i), '1');
-      expect(
-        screen.queryByTestId('cadence-warning-banner')
-      ).not.toBeInTheDocument();
-      await user.type(screen.getByLabelText(/duration/i), '60');
-      expect(screen.getByTestId('cadence-warning-banner')).toBeInTheDocument();
-      await user.clear(screen.getByLabelText(/interval/i));
-      expect(
-        screen.queryByTestId('cadence-warning-banner')
-      ).not.toBeInTheDocument();
-    });
   });
 });

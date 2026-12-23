@@ -6,7 +6,7 @@
  * restructure.
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import '@testing-library/jest-dom';
@@ -151,5 +151,49 @@ describe('GraviScanWorkflowGuide color palette (native lime, not a recolor)', ()
 
     const scientistsStep = screen.getByTestId('workflow-step-scientists');
     expect(scientistsStep.className).toContain('hover:bg-lime-50');
+  });
+});
+
+describe('GraviScanWorkflowGuide during a scan', () => {
+  const UNAVAILABLE = 'Not available while a scan is in progress';
+
+  beforeEach(() => mockNavigate.mockClear());
+
+  function renderDuringScan() {
+    return render(
+      <MemoryRouter>
+        <GraviScanWorkflowGuide scanActive />
+      </MemoryRouter>
+    );
+  }
+
+  it('disables the Metadata and Experiments cards and says why', () => {
+    renderDuringScan();
+
+    for (const id of ['metadata', 'experiments']) {
+      const card = screen.getByTestId(`workflow-step-${id}`);
+      expect(card).toBeDisabled();
+      expect(card).toHaveAttribute('title', UNAVAILABLE);
+      fireEvent.click(card);
+    }
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('leaves the other cards working', () => {
+    renderDuringScan();
+
+    for (const id of [
+      'configure-scanner',
+      'capture-scan',
+      'browse-graviscans',
+      'scientists',
+      'phenotypers',
+    ]) {
+      const card = screen.getByTestId(`workflow-step-${id}`);
+      expect(card).not.toBeDisabled();
+      expect(card).not.toHaveAttribute('title');
+    }
+    fireEvent.click(screen.getByTestId('workflow-step-browse-graviscans'));
+    expect(mockNavigate).toHaveBeenCalledWith('/browse-graviscans');
   });
 });

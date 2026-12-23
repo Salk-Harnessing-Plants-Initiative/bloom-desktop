@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { WedgeBanner } from './components/WedgeBanner';
+import { UNAVAILABLE_DURING_SCAN_HINT } from './components/GraviScanWorkflowGuide';
+import { useGraviScanActive } from './hooks/useGraviScanActive';
 import { useUploadStatus } from './contexts/UploadStatusContext';
 import { useUnsavedChanges } from './contexts/UnsavedChangesContext';
 import { WedgeProvider } from './contexts/WedgeContext';
@@ -378,6 +380,12 @@ export function Layout({ mode = null }: LayoutProps) {
   const location = useLocation();
   const [scannerName, setScannerName] = useState<string>('');
   const { hasUnsavedChanges, blockNavigation } = useUnsavedChanges();
+  // During a GraviScan scan, Metadata and Experiments can't be opened: they
+  // change a wave's plate assignments, which the running scan has recorded.
+  // A per-link block; every other page stays reachable.
+  const graviScanActive = useGraviScanActive(mode === 'graviscan');
+  const isUnavailable = (to: string) =>
+    graviScanActive && (to === metadataLink.to || to === experimentsLink.to);
 
   // Shared by every navigation surface (sidebar links, the machine-config
   // keyboard shortcut) — a click/shortcut that doesn't actually change
@@ -510,25 +518,36 @@ export function Layout({ mode = null }: LayoutProps) {
         </div>
 
         <nav className="mt-6 flex-1">
-          {links.map((link) => (
-            <NavLink
-              key={link.to}
-              to={link.to}
-              end
-              onClick={(event) => confirmNavAway(event, link.to)}
-              className={({ isActive }) =>
-                `group flex items-center px-6 py-3 font-bold text-black hover:bg-lime-50/60 hover:text-lime-800 hover:shadow-[inset_0_0_12px_rgba(132,204,22,0.22)] transition duration-200 ${
-                  isActive ? 'bg-stone-50 !text-lime-700' : ''
-                }`
-              }
-            >
-              {/* Icons stay green; they draw in this colour (currentColor). */}
-              <span className="flex text-green-800 group-hover:text-lime-800">
-                {link.icon}
-              </span>
-              {link.label}
-            </NavLink>
-          ))}
+          {links.map((link) => {
+            const unavailable = isUnavailable(link.to);
+            return (
+              <NavLink
+                key={link.to}
+                to={link.to}
+                end
+                aria-disabled={unavailable || undefined}
+                title={unavailable ? UNAVAILABLE_DURING_SCAN_HINT : undefined}
+                onClick={(event) =>
+                  unavailable
+                    ? event.preventDefault()
+                    : confirmNavAway(event, link.to)
+                }
+                className={({ isActive }) =>
+                  unavailable
+                    ? 'group flex items-center px-6 py-3 font-bold text-black opacity-40 cursor-not-allowed'
+                    : `group flex items-center px-6 py-3 font-bold text-black hover:bg-lime-50/60 hover:text-lime-800 hover:shadow-[inset_0_0_12px_rgba(132,204,22,0.22)] transition duration-200 ${
+                        isActive ? 'bg-stone-50 !text-lime-700' : ''
+                      }`
+                }
+              >
+                {/* Icons stay green; they draw in this colour (currentColor). */}
+                <span className="flex text-green-800 group-hover:text-lime-800">
+                  {link.icon}
+                </span>
+                {link.label}
+              </NavLink>
+            );
+          })}
         </nav>
 
         {/* Scanner name footer */}

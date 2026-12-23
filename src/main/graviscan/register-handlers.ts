@@ -53,6 +53,13 @@ export const QR_CHECK_STILL_RUNNING =
   "The last scan's QR check is still running. Try again when it has finished.";
 
 /**
+ * Refusal for a download while a scan (or test scan) runs: the download
+ * reads from the disk the scan is writing its images to.
+ */
+export const DOWNLOAD_DURING_SCAN =
+  'A scan is in progress. Download the images once it has finished.';
+
+/**
  * Error returned to the renderer for any path that fails containment.
  * Deliberately uniform — it must not leak whether the rejected path
  * exists, nor where it actually resolved to.
@@ -585,6 +592,9 @@ export function registerGraviScanHandlers(
   });
 
   ipcMain.handle('graviscan:download-images', (_event, params) => {
+    if (sessionFns.getScanSession()?.isActive) {
+      return { success: false, error: DOWNLOAD_DURING_SCAN };
+    }
     // Check window at send-time, not registration-time
     const onProgress = (progress: unknown) => {
       const win = getMainWindow();

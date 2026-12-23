@@ -98,6 +98,9 @@ describe('BrowseGraviScans', () => {
         uploadProgressListeners.push(cb);
         return vi.fn();
       }),
+      onScanStarted: vi.fn(() => vi.fn()),
+      onVerifyComplete: vi.fn(() => vi.fn()),
+      onScanError: vi.fn(() => vi.fn()),
     };
   });
 
@@ -782,27 +785,41 @@ describe('BrowseGraviScans', () => {
       vi.useRealTimers();
     });
 
-    it('shows "Scan in progress..." and disables the button when onIntervalStart fires', async () => {
+    it('shows "Scan in progress..." and disables the button when onIntervalStart fires and the scan is active', async () => {
       renderPage();
       await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
 
+      getScanStatus.mockResolvedValue({
+        success: true,
+        data: { isActive: true },
+      });
       act(() => {
         intervalStartListeners.forEach((cb) => cb());
       });
 
       expect(
-        screen.getByRole('button', { name: /scan in progress/i })
+        await screen.findByRole('button', { name: /scan in progress/i })
       ).toBeDisabled();
     });
 
-    it('re-enables the button when onIntervalComplete fires', async () => {
+    it('re-enables the button when onIntervalComplete fires and the scan has ended', async () => {
+      getScanStatus.mockResolvedValue({
+        success: true,
+        data: { isActive: true },
+      });
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
-      act(() => intervalStartListeners.forEach((cb) => cb()));
+      expect(
+        await screen.findByRole('button', { name: /scan in progress/i })
+      ).toBeDisabled();
+
+      getScanStatus.mockResolvedValue({
+        success: true,
+        data: { isActive: false },
+      });
       act(() => intervalCompleteListeners.forEach((cb) => cb()));
 
       expect(
-        screen.getByRole('button', { name: /^backup to box$/i })
+        await screen.findByRole('button', { name: /^backup to box$/i })
       ).toBeEnabled();
     });
 

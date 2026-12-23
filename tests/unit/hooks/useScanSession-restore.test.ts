@@ -68,6 +68,9 @@ function running(extra: Record<string, unknown> = {}) {
     success: true,
     data: {
       isActive: true,
+      isContinuous: true,
+      intervalMs: 300000,
+      scanDurationMs: 900000,
       experimentId: 'exp-1',
       phenotyperId: 'pheno-1',
       waveNumber: 1,
@@ -415,6 +418,146 @@ describe('useScanSession restoring a session it did not start (#506 review)', ()
         completeBoth();
         expect(result.current.isScanning).toBe(true);
       });
+    });
+  });
+  describe("the session's own settings, for the locked form", () => {
+    const assignments = {
+      'sc-1': ['00', '01'].map((plateIndex) => ({
+        plateIndex,
+        plantBarcode: `PLATE_${plateIndex}`,
+        transplantDate: '2026-12-01',
+        customNote: `note ${plateIndex}`,
+        selected: plateIndex === '00',
+      })),
+    };
+
+    it('holds what the page started, and keeps it after the session ends', async () => {
+      const gravi = (global.window as any).electron.gravi;
+      gravi.startScan.mockResolvedValue({
+        success: true,
+        data: { success: true, sessionId: 'own-sess', outputPaths: {} },
+      });
+      const { result } = renderHook(
+        () =>
+          useScanSession({ ...params(), assignmentsByScanner: assignments }),
+        { wrapper }
+      );
+      await settle();
+      expect(result.current.sessionSettings).toBeNull();
+
+      await act(async () => {
+        await result.current.startScan();
+      });
+      const settings = result.current.sessionSettings;
+      expect(settings).toMatchObject({
+        isContinuous: true,
+        intervalMinutes: 5,
+        durationMinutes: 15,
+        experimentId: 'exp-1',
+        phenotyperId: 'pheno-1',
+        waveNumber: 1,
+      });
+      expect(Object.keys(settings!.jobs)).toEqual(['sc-1:00']);
+      expect(settings!.jobs['sc-1:00']).toMatchObject({
+        plantBarcode: 'PLATE_00',
+        transplantDate: '2026-12-01',
+        customNote: 'note 00',
+      });
+
+      fire('IntervalComplete', {});
+      expect(result.current.isScanning).toBe(false);
+      expect(result.current.sessionSettings).toEqual(settings);
+    });
+
+    it('has no timing for a single scan the page started', async () => {
+      const gravi = (global.window as any).electron.gravi;
+      gravi.startScan.mockResolvedValue({
+        success: true,
+        data: { success: true, sessionId: 'own-sess', outputPaths: {} },
+      });
+      const { result } = renderHook(
+        () =>
+          useScanSession({
+            ...params(),
+            isContinuous: false,
+            assignmentsByScanner: assignments,
+          }),
+        { wrapper }
+      );
+      await settle();
+      await act(async () => {
+        await result.current.startScan();
+      });
+      expect(result.current.sessionSettings).toMatchObject({
+        isContinuous: false,
+        intervalMinutes: null,
+        durationMinutes: null,
+      });
+    });
+
+    it('holds what the main process reports for a restored session, and applies its experiment and phenotyper', async () => {
+      getScanStatus.mockResolvedValue(
+        running({
+          isContinuous: true,
+          intervalMs: 180000,
+          scanDurationMs: 3600000,
+          experimentId: 'exp-9',
+          phenotyperId: 'pheno-9',
+          waveNumber: 4,
+        })
+      );
+      const onRestoreSelection = vi.fn();
+      const { result } = renderHook(
+        () =>
+          useScanSession({
+            ...params(),
+            isContinuous: false,
+            onRestoreSelection,
+          }),
+        { wrapper }
+      );
+      await waitFor(() => expect(result.current.isScanning).toBe(true));
+
+      expect(result.current.sessionSettings).toMatchObject({
+        isContinuous: true,
+        intervalMinutes: 3,
+        durationMinutes: 60,
+        experimentId: 'exp-9',
+        phenotyperId: 'pheno-9',
+        waveNumber: 4,
+      });
+      expect(Object.keys(result.current.sessionSettings!.jobs).sort()).toEqual([
+        'sc-1:00',
+        'sc-1:01',
+      ]);
+      expect(onRestoreSelection).toHaveBeenCalledWith({
+        experimentId: 'exp-9',
+        phenotyperId: 'pheno-9',
+      });
+
+      fire('Cancelled', {});
+      expect(result.current.sessionSettings?.intervalMinutes).toBe(3);
+    });
+
+    it('treats a restored session with no reported mode as a single scan, whatever the checkbox says', async () => {
+      getScanStatus.mockResolvedValue(
+        running({ isContinuous: undefined, totalCycles: 1 })
+      );
+      const { result } = renderHook(
+        () => useScanSession({ ...params(), isContinuous: true }),
+        { wrapper }
+      );
+      await waitFor(() => expect(result.current.isScanning).toBe(true));
+      expect(result.current.sessionSettings?.isContinuous).toBe(false);
+
+      for (const plate of ['00', '01']) {
+        fire('ScanComplete', {
+          scanner_id: 'sc-1',
+          plate_index: plate,
+          path: `/out/${plate}.tif`,
+        });
+      }
+      expect(result.current.isScanning).toBe(false);
     });
   });
 });

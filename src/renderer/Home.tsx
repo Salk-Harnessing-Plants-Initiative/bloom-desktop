@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { PythonStatus } from './components/PythonStatus';
 import { CylinderScanWorkflowGuide } from './components/CylinderScanWorkflowGuide';
 import { GraviScanWorkflowGuide } from './components/GraviScanWorkflowGuide';
+import { useGraviScanActive } from './hooks/useGraviScanActive';
 import { countUploadStatuses } from '../utils/upload-status';
 import { useBloomConnected } from './hooks/useBloomConnected';
 
@@ -21,6 +22,7 @@ interface TodaysActivityScan {
 export function Home({ mode = null }: HomeProps) {
   const bloomOn = useBloomConnected();
   const navigate = useNavigate();
+  const graviScanActive = useGraviScanActive(mode === 'graviscan');
   const [isCheckingConfig, setIsCheckingConfig] = useState(true);
   const [recentScans, setRecentScans] = useState<TodaysActivityScan[] | null>(
     null
@@ -127,7 +129,7 @@ export function Home({ mode = null }: HomeProps) {
       </p>
 
       {mode === 'graviscan' ? (
-        <GraviScanWorkflowGuide />
+        <GraviScanWorkflowGuide scanActive={graviScanActive} />
       ) : (
         <CylinderScanWorkflowGuide />
       )}

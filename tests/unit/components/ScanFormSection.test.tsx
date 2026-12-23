@@ -148,4 +148,77 @@ describe('ScanFormSection', () => {
     expect(screen.getByText('Scanner 1')).toBeInTheDocument();
     expect(screen.getByText('Scanner 2')).toBeInTheDocument();
   });
+  describe('during a scan', () => {
+    const LOCKED = 'Locked while a scan is in progress';
+    const twoPlates = {
+      'sc-1': [
+        plate({ plateIndex: '00', plantBarcode: 'PAGE_00' }),
+        plate({ plateIndex: '01', plantBarcode: 'PAGE_01' }),
+      ],
+    };
+
+    it('disables every input of every plate, with the locked hint', () => {
+      render(
+        <ScanFormSection
+          {...baseProps({ assignmentsByScanner: twoPlates, locked: true })}
+        />
+      );
+      const inputs = screen
+        .getAllByRole('checkbox')
+        .concat(
+          screen.getAllByLabelText(/plant barcode|transplant date|custom note/i)
+        );
+      expect(inputs).toHaveLength(8);
+      for (const input of inputs) {
+        expect(input).toBeDisabled();
+        expect(input).toHaveAttribute('title', LOCKED);
+      }
+    });
+
+    it("shows the scan's own plates, and the plates not in it as not selected", () => {
+      render(
+        <ScanFormSection
+          {...baseProps({
+            assignmentsByScanner: twoPlates,
+            locked: true,
+            sessionJobs: {
+              'sc-1:00': {
+                scannerId: 'sc-1',
+                plateIndex: '00',
+                outputPath: '/out/00.tif',
+                plantBarcode: 'SCAN_00',
+                transplantDate: '2026-12-01',
+                customNote: 'scan note',
+                gridMode: '2grid',
+                status: 'pending',
+              },
+            },
+          })}
+        />
+      );
+      const [first, second] = screen.getAllByRole('checkbox');
+      expect(first).toBeChecked();
+      expect(second).not.toBeChecked();
+      expect(screen.getByDisplayValue('SCAN_00')).toBeDisabled();
+      expect(screen.getByDisplayValue('2026-12-01')).toBeDisabled();
+      expect(screen.getByDisplayValue('scan note')).toBeDisabled();
+      expect(screen.queryByDisplayValue('PAGE_00')).not.toBeInTheDocument();
+    });
+
+    it('does not call the setters', async () => {
+      const user = userEvent.setup();
+      const props = baseProps({ locked: true });
+      render(<ScanFormSection {...props} />);
+      await user.click(screen.getByRole('checkbox'));
+      await user.type(screen.getByLabelText(/plant barcode/i), 'X');
+      expect(props.toggleSelected).not.toHaveBeenCalled();
+      expect(props.updateField).not.toHaveBeenCalled();
+    });
+
+    it('is editable again when unlocked', () => {
+      render(<ScanFormSection {...baseProps({ locked: false })} />);
+      expect(screen.getByLabelText(/plant barcode/i)).toBeEnabled();
+      expect(screen.getByRole('checkbox')).toBeEnabled();
+    });
+  });
 });

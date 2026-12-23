@@ -2,8 +2,11 @@
  * Plate assignment grid — editable in both auto-fill and manual modes
  * (design.md Decision 3, point 1): auto-fill pre-populates, it never
  * locks a field read-only. Renders one section per scanner.
+ *
+ * During a scan every field is locked, and, once the session's own plates
+ * are known, shows those: what the running scan is using.
  */
-import type { PlateAssignment } from '../../../types/graviscan';
+import type { PlateAssignment, ScanSessionJob } from '../../../types/graviscan';
 import { getPlateLabel } from '../../../types/graviscan';
 
 export interface ScanFormSectionProps {
@@ -22,6 +25,31 @@ export interface ScanFormSectionProps {
     value: string | null
   ) => void;
   toggleSelected: (scannerId: string, plateIndex: string) => void;
+  /** A scan is starting or running: nothing can be edited. */
+  locked?: boolean;
+  /** The running session's plates, keyed `scannerId:plateIndex`; shown
+   * instead of the page's own while locked. */
+  sessionJobs?: Record<string, ScanSessionJob> | null;
+}
+
+const LOCKED_HINT = 'Locked while a scan is in progress';
+
+/** What a plate row shows: the session's copy while locked, if known. */
+function shownPlate(
+  plate: PlateAssignment,
+  scannerId: string,
+  sessionJobs: Record<string, ScanSessionJob> | null | undefined
+): PlateAssignment {
+  if (!sessionJobs) return plate;
+  const job = sessionJobs[`${scannerId}:${plate.plateIndex}`];
+  if (!job) return { ...plate, selected: false };
+  return {
+    plateIndex: plate.plateIndex,
+    plantBarcode: job.plantBarcode,
+    transplantDate: job.transplantDate,
+    customNote: job.customNote,
+    selected: true,
+  };
 }
 
 export function ScanFormSection({
@@ -35,7 +63,12 @@ export function ScanFormSection({
   saveError,
   updateField,
   toggleSelected,
+  locked = false,
+  sessionJobs = null,
 }: ScanFormSectionProps) {
+  const lockProps = locked
+    ? { disabled: true, title: LOCKED_HINT }
+    : { disabled: false };
   return (
     <div className="space-y-4">
       {loadError && (
@@ -84,7 +117,10 @@ export function ScanFormSection({
             <span className="flex-1">Custom Note</span>
           </div>
           <div className="space-y-2">
-            {(assignmentsByScanner[scannerId] || []).map((plate) => {
+            {(assignmentsByScanner[scannerId] || []).map((pagePlate) => {
+              const plate = locked
+                ? shownPlate(pagePlate, scannerId, sessionJobs)
+                : pagePlate;
               const inputId = `${scannerId}-${plate.plateIndex}-barcode`;
               return (
                 <div key={plate.plateIndex} className="flex items-center gap-2">
@@ -92,6 +128,7 @@ export function ScanFormSection({
                     type="checkbox"
                     className="w-4"
                     checked={plate.selected}
+                    {...lockProps}
                     onChange={() => toggleSelected(scannerId, plate.plateIndex)}
                     aria-label={`${getPlateLabel(plate.plateIndex)} selected`}
                   />
@@ -105,6 +142,7 @@ export function ScanFormSection({
                     id={inputId}
                     type="text"
                     className="flex-1 min-w-0"
+                    {...lockProps}
                     value={plate.plantBarcode ?? ''}
                     onChange={(e) =>
                       updateField(
@@ -119,6 +157,7 @@ export function ScanFormSection({
                     type="date"
                     className="flex-1 min-w-0"
                     aria-label="Transplant Date"
+                    {...lockProps}
                     value={plate.transplantDate ?? ''}
                     onChange={(e) =>
                       updateField(
@@ -133,6 +172,7 @@ export function ScanFormSection({
                     type="text"
                     className="flex-1 min-w-0"
                     aria-label="Custom Note"
+                    {...lockProps}
                     value={plate.customNote ?? ''}
                     onChange={(e) =>
                       updateField(

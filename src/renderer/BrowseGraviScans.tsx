@@ -14,6 +14,7 @@ import {
   formatDateRange,
 } from './utils/graviExperimentSummary';
 import { useBloomConnected } from './hooks/useBloomConnected';
+import { useGraviScanActive } from './hooks/useGraviScanActive';
 
 interface GraviExperimentScan {
   scanner_id: string;
@@ -73,9 +74,12 @@ function BackupToBoxButton({
 function ExperimentRow({
   experiment,
   boxProgress,
+  scanActive,
 }: {
   experiment: GraviExperimentRow;
   boxProgress?: BoxBackupProgress;
+  /** A download can't run during a scan (the main process refuses too). */
+  scanActive: boolean;
 }) {
   const navigate = useNavigate();
   const { links, linkError } = useWaveMetadataLinks(experiment.id);
@@ -244,15 +248,21 @@ function ExperimentRow({
         </select>
         <button
           onClick={handleDownload}
-          disabled={!!linkError || isDownloading}
+          disabled={!!linkError || isDownloading || scanActive}
           title={
             linkError
               ? 'Download is disabled until this is resolved — see the error above for details.'
-              : undefined
+              : scanActive
+                ? 'Download is available once the scan has finished.'
+                : undefined
           }
           className="px-3 py-1 text-sm border rounded-md hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {isDownloading ? 'Downloading...' : 'Download'}
+          {isDownloading
+            ? 'Downloading...'
+            : scanActive
+              ? 'Scan in progress…'
+              : 'Download'}
         </button>
         <button
           onClick={() => navigate(`/graviscan-experiment/${experiment.id}`)}
@@ -296,7 +306,7 @@ export function BrowseGraviScans() {
   const [offset, setOffset] = useState(0);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
 
-  const [scanActive, setScanActive] = useState(false);
+  const scanActive = useGraviScanActive();
   const [backingUp, setBackingUp] = useState(false);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
   const [backupIsError, setBackupIsError] = useState(false);
@@ -368,31 +378,6 @@ export function BrowseGraviScans() {
     const timer = setTimeout(() => setBackupMessage(null), 4000);
     return () => clearTimeout(timer);
   }, [backupMessage, backupIsError]);
-
-  // Scan-active detection: one getScanStatus() call on mount (handles
-  // mounting mid-scan) plus subscribing to push events — no polling
-  // (design.md Decision 6).
-  useEffect(() => {
-    window.electron.gravi.getScanStatus().then((result) => {
-      if (result.success) {
-        setScanActive(result.data.isActive);
-      }
-    });
-    const offStart = window.electron.gravi.onIntervalStart(() =>
-      setScanActive(true)
-    );
-    const offComplete = window.electron.gravi.onIntervalComplete(() =>
-      setScanActive(false)
-    );
-    const offCancelled = window.electron.gravi.onCancelled(() =>
-      setScanActive(false)
-    );
-    return () => {
-      offStart();
-      offComplete();
-      offCancelled();
-    };
-  }, []);
 
   useEffect(() => {
     const off = window.electron.gravi.onUploadProgress((progress) => {
@@ -648,6 +633,7 @@ export function BrowseGraviScans() {
                 // experiment by name (currentExperiment), not id — there is
                 // no id in the payload to key by.
                 boxProgress={boxProgress[exp.name]}
+                scanActive={scanActive}
               />
             ))}
           </div>

@@ -29,6 +29,28 @@ export interface UseScanSessionParams {
    * is owned by `useWaveNumber`, not this hook, so restoration is surfaced
    * via callback rather than this hook silently taking ownership of it. */
   onRestoreWaveNumber?: (waveNumber: number) => void;
+  /** Called when on-mount restore finds an active session, with the
+   * experiment and phenotyper it runs under — owned by the page. */
+  onRestoreSelection?: (selection: {
+    experimentId: string;
+    phenotyperId: string;
+  }) => void;
+}
+
+/** What a session is running with: the values it was started with, or
+ * what the main process reports for a session this page restored. The
+ * page shows these in its locked form during the session. */
+export interface SessionSettings {
+  isContinuous: boolean;
+  /** `null` for a single scan. */
+  intervalMinutes: number | null;
+  /** `null` for a single scan. */
+  durationMinutes: number | null;
+  experimentId: string;
+  phenotyperId: string;
+  waveNumber: number;
+  /** One per plate in the session, with its barcode, date and note. */
+  jobs: Record<string, ScanSessionJob>;
 }
 
 export interface UseScanSessionResult {
@@ -52,8 +74,17 @@ export interface UseScanSessionResult {
   /** False while any assigned scanner has an active, unacknowledged wedge
    * (design.md Decision 6). */
   canStartScan: boolean;
+  /** The current or last session's settings; `null` until one starts or
+   * is restored. Kept after it ends, so the form can keep its timing. */
+  sessionSettings: SessionSettings | null;
   startScan: () => Promise<void>;
   cancelScan: () => Promise<void>;
+}
+
+const MS_PER_MINUTE = 60_000;
+
+function minutesFromMs(ms: unknown): number | null {
+  return typeof ms === 'number' && ms > 0 ? ms / MS_PER_MINUTE : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -155,6 +186,7 @@ interface ScanState {
   sessionId: string | null;
   scanStartedAt: number | null;
   nextScanAt: number | null;
+  sessionSettings: SessionSettings | null;
 }
 
 const initialState: ScanState = {
@@ -171,6 +203,7 @@ const initialState: ScanState = {
   sessionId: null,
   scanStartedAt: null,
   nextScanAt: null,
+  sessionSettings: null,
 };
 
 type Action =
@@ -182,6 +215,7 @@ type Action =
         totalCycles: number;
         sessionId: string | null;
         scanStartedAt: number;
+        sessionSettings: SessionSettings;
       };
     }
   | { type: 'JOB_COMPLETE'; payload: { key: string; imagePath?: string } }
@@ -206,6 +240,7 @@ type Action =
         sessionId: string | null;
         scanStartedAt: number | null;
         nextScanAt: number | null;
+        sessionSettings: SessionSettings;
       };
     }
   | { type: 'VERIFY_STARTED' }
@@ -226,6 +261,7 @@ function reducer(state: ScanState, action: Action): ScanState {
         coordinatorState: 'scanning',
         sessionId: action.payload.sessionId,
         scanStartedAt: action.payload.scanStartedAt,
+        sessionSettings: action.payload.sessionSettings,
       };
     case 'JOB_COMPLETE': {
       const { key } = action.payload;
@@ -316,6 +352,7 @@ function reducer(state: ScanState, action: Action): ScanState {
         sessionId: action.payload.sessionId,
         scanStartedAt: action.payload.scanStartedAt,
         nextScanAt: action.payload.nextScanAt,
+        sessionSettings: action.payload.sessionSettings,
       };
     case 'VERIFY_STARTED':
       return { ...state, verificationStatus: 'verifying' };
@@ -375,6 +412,7 @@ export function useScanSession(
     intervalMinutes,
     durationMinutes,
     onRestoreWaveNumber,
+    onRestoreSelection,
   } = params;
 
   const [state, dispatch] = useReducer(reducer, initialState);
@@ -688,10 +726,16 @@ export function useScanSession(
 
       // The main process records each session's own mode; the page's
       // checkbox may not match it (it opens ticked, and can be changed).
-      sessionContinuousRef.current =
-        typeof status.isContinuous === 'boolean'
-          ? status.isContinuous
-          : isContinuous;
+      // Unreported, it's treated as single: the page then ends the session
+      // when its plates are done, and a continuous one still ends at
+      // interval-complete.
+      const restoredContinuous = status.isContinuous === true;
+      sessionContinuousRef.current = restoredContinuous;
+      const restoredContext = sessionContextRef.current;
+      onRestoreSelection?.({
+        experimentId: restoredContext.experimentId,
+        phenotyperId: restoredContext.phenotyperId,
+      });
       jobTemplateRef.current = jobs;
       completedKeysRef.current = new Set(
         Object.keys(jobs).filter((k) => !(k in pendingJobs))
@@ -715,6 +759,19 @@ export function useScanSession(
               : null,
           nextScanAt:
             typeof status.nextScanAt === 'number' ? status.nextScanAt : null,
+          sessionSettings: {
+            isContinuous: restoredContinuous,
+            intervalMinutes: restoredContinuous
+              ? minutesFromMs(status.intervalMs)
+              : null,
+            durationMinutes: restoredContinuous
+              ? minutesFromMs(status.scanDurationMs)
+              : null,
+            experimentId: restoredContext.experimentId,
+            phenotyperId: restoredContext.phenotyperId,
+            waveNumber: restoredContext.waveNumber,
+            jobs,
+          },
         },
       });
     } catch (err: unknown) {
@@ -967,6 +1024,15 @@ export function useScanSession(
           totalCycles,
           sessionId,
           scanStartedAt: Date.now(),
+          sessionSettings: {
+            isContinuous,
+            intervalMinutes: isContinuous ? intervalMinutes : null,
+            durationMinutes: isContinuous ? durationMinutes : null,
+            experimentId: experimentId ?? '',
+            phenotyperId: phenotyperId ?? '',
+            waveNumber,
+            jobs,
+          },
         },
       });
 
@@ -1037,6 +1103,7 @@ export function useScanSession(
     nextScanAt: state.nextScanAt,
     abnormalTermination,
     canStartScan,
+    sessionSettings: state.sessionSettings,
     startScan,
     cancelScan,
   };

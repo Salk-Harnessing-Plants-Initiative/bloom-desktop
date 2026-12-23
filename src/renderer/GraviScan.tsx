@@ -5,7 +5,7 @@
  * control (start/cancel/continuous/test-scan), and QR verification
  * results.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ExperimentChooser } from './components/ExperimentChooser';
 import { PhenotyperChooser } from './components/PhenotyperChooser';
 import { ScanFormSection } from './components/graviscan/ScanFormSection';
@@ -39,6 +39,18 @@ export function GraviScan() {
     useWaveNumber(experimentId);
   const { scanners, refresh: refreshScannerStatus } = useScannerStatus();
 
+  // Set once a running scan was restored: its own experiment/phenotyper
+  // then win over the saved selection, whichever answer arrives first.
+  const restoredFromScanRef = useRef(false);
+  const applyRestoredSelection = useCallback(
+    (selection: { experimentId: string; phenotyperId: string }) => {
+      restoredFromScanRef.current = true;
+      if (selection.experimentId) setExperimentId(selection.experimentId);
+      if (selection.phenotyperId) setPhenotyperId(selection.phenotyperId);
+    },
+    []
+  );
+
   // Restore experiment/phenotyper/wave on mount so they survive navigating
   // away from this screen and back (CaptureScan.tsx uses the same
   // window.electron.session mechanism for this exact purpose).
@@ -46,10 +58,12 @@ export function GraviScan() {
     (async () => {
       try {
         const session = await window.electron.session.get();
-        if (session.experimentId !== null)
-          setExperimentId(session.experimentId);
-        if (session.phenotyperId !== null)
-          setPhenotyperId(session.phenotyperId);
+        if (!restoredFromScanRef.current) {
+          if (session.experimentId !== null)
+            setExperimentId(session.experimentId);
+          if (session.phenotyperId !== null)
+            setPhenotyperId(session.phenotyperId);
+        }
         if (session.waveNumber !== null) setWaveNumber(session.waveNumber);
       } catch (error) {
         console.error('Failed to load session state:', error);
@@ -159,7 +173,37 @@ export function GraviScan() {
     intervalMinutes: continuousMode.intervalMinutes,
     durationMinutes: continuousMode.durationMinutes,
     onRestoreWaveNumber: setWaveNumber,
+    onRestoreSelection: applyRestoredSelection,
   });
+
+  // The form is locked while a scan starts or runs.
+  const formLocked = scanSession.isScanning || scanSession.isStarting;
+  const lockedTitle = formLocked
+    ? 'Locked while a scan is in progress'
+    : undefined;
+
+  // When a scan ends, the timing form keeps that scan's mode and timing,
+  // ready for the next wave.
+  const { setIsContinuous, setIntervalMinutes, setDurationMinutes } =
+    continuousMode;
+  const wasScanningRef = useRef(scanSession.isScanning);
+  useEffect(() => {
+    const ended = wasScanningRef.current && !scanSession.isScanning;
+    wasScanningRef.current = scanSession.isScanning;
+    const settings = scanSession.sessionSettings;
+    if (!ended || !settings) return;
+    setIsContinuous(settings.isContinuous);
+    if (settings.isContinuous) {
+      setIntervalMinutes(settings.intervalMinutes);
+      setDurationMinutes(settings.durationMinutes);
+    }
+  }, [
+    scanSession.isScanning,
+    scanSession.sessionSettings,
+    setIsContinuous,
+    setIntervalMinutes,
+    setDurationMinutes,
+  ]);
 
   // useScannerStatus's own mount-time fetch can only ever see the pre-scan
   // snapshot — coordinator.initialize() (which is what actually moves a
@@ -201,22 +245,14 @@ export function GraviScan() {
         <ExperimentChooser
           value={experimentId}
           onExperimentChange={setExperimentId}
-          disabled={scanSession.isScanning}
-          title={
-            scanSession.isScanning
-              ? 'Locked while a scan is in progress'
-              : undefined
-          }
+          disabled={formLocked}
+          title={lockedTitle}
         />
         <PhenotyperChooser
           value={phenotyperId}
           onPhenotyperChange={setPhenotyperId}
-          disabled={scanSession.isScanning}
-          title={
-            scanSession.isScanning
-              ? 'Locked while a scan is in progress'
-              : undefined
-          }
+          disabled={formLocked}
+          title={lockedTitle}
         />
         <label className="flex items-center gap-1">
           Wave
@@ -224,12 +260,8 @@ export function GraviScan() {
             type="number"
             value={waveNumber}
             onChange={(e) => setWaveNumber(Number(e.target.value))}
-            disabled={scanSession.isScanning}
-            title={
-              scanSession.isScanning
-                ? 'Locked while a scan is in progress'
-                : undefined
-            }
+            disabled={formLocked}
+            title={lockedTitle}
           />
         </label>
         {suggestedNextWave !== null && (
@@ -257,6 +289,10 @@ export function GraviScan() {
         saveError={plateAssignments.saveError}
         updateField={plateAssignments.updateField}
         toggleSelected={plateAssignments.toggleSelected}
+        locked={formLocked}
+        sessionJobs={
+          scanSession.isScanning ? scanSession.sessionSettings?.jobs : null
+        }
       />
 
       <ScanControlSection
