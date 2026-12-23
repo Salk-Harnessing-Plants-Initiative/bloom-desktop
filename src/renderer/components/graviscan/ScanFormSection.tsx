@@ -8,6 +8,7 @@
  */
 import type { PlateAssignment, ScanSessionJob } from '../../../types/graviscan';
 import { getPlateLabel } from '../../../types/graviscan';
+import { SCAN_LOCKED_HINT } from '../../graviscan/scan-lock';
 
 export interface ScanFormSectionProps {
   scannerIds: string[];
@@ -32,8 +33,6 @@ export interface ScanFormSectionProps {
   sessionJobs?: Record<string, ScanSessionJob> | null;
 }
 
-const LOCKED_HINT = 'Locked while a scan is in progress';
-
 /** What a plate row shows: the session's copy while locked, if known. */
 function shownPlate(
   plate: PlateAssignment,
@@ -42,7 +41,17 @@ function shownPlate(
 ): PlateAssignment {
   if (!sessionJobs) return plate;
   const job = sessionJobs[`${scannerId}:${plate.plateIndex}`];
-  if (!job) return { ...plate, selected: false };
+  // Not part of the running scan: shown empty, so the page's values for it
+  // can't be read as the scan's.
+  if (!job) {
+    return {
+      plateIndex: plate.plateIndex,
+      plantBarcode: null,
+      transplantDate: null,
+      customNote: null,
+      selected: false,
+    };
+  }
   return {
     plateIndex: plate.plateIndex,
     plantBarcode: job.plantBarcode,
@@ -67,7 +76,7 @@ export function ScanFormSection({
   sessionJobs = null,
 }: ScanFormSectionProps) {
   const lockProps = locked
-    ? { disabled: true, title: LOCKED_HINT }
+    ? { disabled: true, title: SCAN_LOCKED_HINT }
     : { disabled: false };
   return (
     <div className="space-y-4">

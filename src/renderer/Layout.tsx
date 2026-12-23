@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { WedgeBanner } from './components/WedgeBanner';
-import { UNAVAILABLE_DURING_SCAN_HINT } from './components/GraviScanWorkflowGuide';
+import {
+  UNAVAILABLE_DURING_SCAN_HINT,
+  isUnavailableDuringScan,
+} from './graviscan/scan-lock';
 import { useGraviScanActive } from './hooks/useGraviScanActive';
 import { useUploadStatus } from './contexts/UploadStatusContext';
 import { useUnsavedChanges } from './contexts/UnsavedChangesContext';
@@ -385,7 +388,7 @@ export function Layout({ mode = null }: LayoutProps) {
   // A per-link block; every other page stays reachable.
   const graviScanActive = useGraviScanActive(mode === 'graviscan');
   const isUnavailable = (to: string) =>
-    graviScanActive && (to === metadataLink.to || to === experimentsLink.to);
+    graviScanActive && isUnavailableDuringScan(to);
 
   // Shared by every navigation surface (sidebar links, the machine-config
   // keyboard shortcut) — a click/shortcut that doesn't actually change

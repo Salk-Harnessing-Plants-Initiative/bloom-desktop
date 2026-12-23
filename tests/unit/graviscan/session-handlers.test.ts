@@ -223,13 +223,13 @@ describe('session-handlers', () => {
     it('should ceil totalCycles for non-even division', async () => {
       const continuousParams = {
         ...baseParams,
-        interval: { intervalSeconds: 180, durationSeconds: 1000 },
+        interval: { intervalSeconds: 180, durationSeconds: 1020 },
       };
 
       await startScan(coordinator, continuousParams, sessionFns, onError);
 
       const sessionArg = sessionFns.setScanSession.mock.calls[0][0];
-      expect(sessionArg.totalCycles).toBe(6); // Math.ceil(1000/180) = 6
+      expect(sessionArg.totalCycles).toBe(6); // Math.ceil(1020/180) = 6
     });
 
     it('should reject when interval parameters are invalid', async () => {

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 import { ScanFormSection } from '../../../src/renderer/components/graviscan/ScanFormSection';
 import type { PlateAssignment } from '../../../src/types/graviscan';
+import { SCAN_LOCKED_HINT } from '../../../src/renderer/graviscan/scan-lock';
 
 function plate(overrides: Partial<PlateAssignment> = {}): PlateAssignment {
   return {
@@ -149,7 +150,7 @@ describe('ScanFormSection', () => {
     expect(screen.getByText('Scanner 2')).toBeInTheDocument();
   });
   describe('during a scan', () => {
-    const LOCKED = 'Locked while a scan is in progress';
+    const LOCKED = SCAN_LOCKED_HINT;
     const twoPlates = {
       'sc-1': [
         plate({ plateIndex: '00', plantBarcode: 'PAGE_00' }),
@@ -203,6 +204,8 @@ describe('ScanFormSection', () => {
       expect(screen.getByDisplayValue('2026-12-01')).toBeDisabled();
       expect(screen.getByDisplayValue('scan note')).toBeDisabled();
       expect(screen.queryByDisplayValue('PAGE_00')).not.toBeInTheDocument();
+      // A plate outside the scan shows empty, not the page's values.
+      expect(screen.queryByDisplayValue('PAGE_01')).not.toBeInTheDocument();
     });
 
     it('does not call the setters', async () => {

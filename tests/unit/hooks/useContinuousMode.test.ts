@@ -5,6 +5,7 @@ import {
   ENTER_TIMING_MESSAGE,
   INTERVAL_RANGE_MESSAGE,
   DURATION_RANGE_MESSAGE,
+  rememberTiming,
 } from '../../../src/renderer/hooks/useContinuousMode';
 import type { ScannerPanelState } from '../../../src/types/graviscan';
 
@@ -78,15 +79,24 @@ describe('useContinuousMode', () => {
       }
     );
 
-    it('stores a valid value when it changes, and not an empty or invalid one', () => {
+    it('remembers nothing while the operator types', () => {
       const { result } = render();
-      act(() => result.current.setIntervalMinutes(10));
-      act(() => result.current.setDurationMinutes(90));
+      act(() => result.current.setIntervalMinutes(12));
+      act(() => result.current.setDurationMinutes(144));
+      expect(localStorage.getItem(INTERVAL_KEY)).toBeNull();
+      expect(localStorage.getItem(DURATION_KEY)).toBeNull();
+    });
+
+    it('rememberTiming saves both values when they are valid', () => {
+      rememberTiming(10, 90);
       expect(localStorage.getItem(INTERVAL_KEY)).toBe('10');
       expect(localStorage.getItem(DURATION_KEY)).toBe('90');
+      expect(render().result.current.intervalMinutes).toBe(10);
+    });
 
-      act(() => result.current.setIntervalMinutes(2));
-      act(() => result.current.setDurationMinutes(null));
+    it('rememberTiming saves no invalid or empty value', () => {
+      rememberTiming(10, 90);
+      rememberTiming(2, null);
       expect(localStorage.getItem(INTERVAL_KEY)).toBe('10');
       expect(localStorage.getItem(DURATION_KEY)).toBe('90');
     });

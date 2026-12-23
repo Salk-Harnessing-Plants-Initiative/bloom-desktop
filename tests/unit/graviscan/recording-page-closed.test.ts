@@ -33,6 +33,7 @@ vi.mock('../../../src/main/graviscan/scan-coordinator', () => ({
 vi.mock('../../../src/main/graviscan/register-handlers', () => ({
   registerGraviScanHandlers: vi.fn(),
   _resetRegistration: vi.fn(),
+  isGraviScanBusy: vi.fn(() => false),
 }));
 // Nothing here may touch the real ~/.bloom (scan log, output folder).
 vi.mock('../../../src/main/graviscan/scan-logger', () => ({

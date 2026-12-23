@@ -64,11 +64,10 @@ beforeEach(() => {
         onIntervalComplete: vi.fn(() => () => {}),
         onCancelled: vi.fn(() => () => {}),
         // The sidebar asks whether a scan is running (useGraviScanActive).
-        getScanStatus: vi.fn().mockResolvedValue({ success: true, data: null }),
-        onScanStarted: vi.fn(() => () => {}),
-        onIntervalStart: vi.fn(() => () => {}),
-        onVerifyComplete: vi.fn(() => () => {}),
-        onScanError: vi.fn(() => () => {}),
+        getScanActivity: vi
+          .fn()
+          .mockResolvedValue({ success: true, data: { busy: false } }),
+        onScanActivityChanged: vi.fn(() => () => {}),
         retryScanner: vi.fn().mockResolvedValue({ success: true }),
         onUploadProgress: vi.fn((cb: (data: unknown) => void) => {
           uploadProgressListeners.push(cb);

@@ -89,7 +89,11 @@ import {
 import { IdleTimer } from './idle-timer';
 import { createFrameForwarder } from './frame-forwarder';
 // GraviScan wiring is in a side-effect-free module for testability.
-import { initGraviScan, shutdownGraviScan } from './graviscan/wiring';
+import {
+  initGraviScan,
+  shutdownGraviScan,
+  isGraviScanBusy,
+} from './graviscan/wiring';
 import { parseDeploySelfTestArgs } from './deploy-self-test';
 import { startDeploySelfTest } from './deploy-self-test-cli';
 import {
@@ -1176,6 +1180,7 @@ app.on('ready', async () => {
     registerDatabaseHandlers({
       markMetadataDeleted,
       getMainWindow: () => mainWindow,
+      isGraviScanBusy,
     });
     registerCylinderWaveHandlers({ ipcMain, db: getDatabase() });
     registerCylinderPlantHandlers({ ipcMain, db: getDatabase() });

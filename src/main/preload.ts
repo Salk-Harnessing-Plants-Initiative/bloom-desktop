@@ -529,6 +529,7 @@ const graviAPI: GraviAPI = {
   startScan: (params: any) =>
     ipcRenderer.invoke('graviscan:start-scan', params),
   getScanStatus: () => ipcRenderer.invoke('graviscan:get-scan-status'),
+  getScanActivity: () => ipcRenderer.invoke('graviscan:get-scan-activity'),
   cancelScan: () => ipcRenderer.invoke('graviscan:cancel-scan'),
   retryScanner: (scannerId: string) =>
     ipcRenderer.invoke('graviscan:retry-scanner', scannerId),
@@ -560,6 +561,12 @@ const graviAPI: GraviAPI = {
     ),
 
   // Event listeners with cleanup functions
+  onScanActivityChanged: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('graviscan:scan-activity-changed', listener);
+    return () =>
+      ipcRenderer.removeListener('graviscan:scan-activity-changed', listener);
+  },
   onScanStarted: (callback: (event: any) => void) => {
     const listener = (_event: unknown, data: any) => callback(data);
     ipcRenderer.on('graviscan:scan-started', listener);

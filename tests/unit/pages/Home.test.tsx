@@ -29,15 +29,10 @@ const mockPythonAPI = {
   onError: vi.fn().mockReturnValue(vi.fn()),
 };
 
-const mockGetScanStatus = vi.fn();
+const mockGetScanActivity = vi.fn();
 const mockGraviAPI = {
-  getScanStatus: mockGetScanStatus,
-  onScanStarted: vi.fn(() => () => {}),
-  onIntervalStart: vi.fn(() => () => {}),
-  onIntervalComplete: vi.fn(() => () => {}),
-  onCancelled: vi.fn(() => () => {}),
-  onVerifyComplete: vi.fn(() => () => {}),
-  onScanError: vi.fn(() => () => {}),
+  getScanActivity: mockGetScanActivity,
+  onScanActivityChanged: vi.fn(() => () => {}),
 };
 
 const mockGetRecent = vi.fn().mockResolvedValue({ success: true, data: [] });
@@ -48,7 +43,10 @@ const mockGetFailedUploadCount = vi
 beforeEach(() => {
   vi.clearAllMocks();
   mockConfigAPI.exists.mockResolvedValue(true);
-  mockGetScanStatus.mockResolvedValue({ success: true, data: null });
+  mockGetScanActivity.mockResolvedValue({
+    success: true,
+    data: { busy: false },
+  });
   mockGetRecent.mockResolvedValue({ success: true, data: [] });
   mockGetFailedUploadCount.mockResolvedValue({
     success: true,
@@ -151,9 +149,9 @@ describe('Home page', () => {
   });
 
   it('GraviScan Metadata and Experiments cards are unavailable while a scan is running', async () => {
-    mockGetScanStatus.mockResolvedValue({
+    mockGetScanActivity.mockResolvedValue({
       success: true,
-      data: { isActive: true },
+      data: { busy: true },
     });
     render(
       <MemoryRouter>
@@ -168,7 +166,7 @@ describe('Home page', () => {
     expect(screen.getByTestId('workflow-step-capture-scan')).not.toBeDisabled();
   });
 
-  it('CylinderScan Home asks for no GraviScan scan status', async () => {
+  it('CylinderScan Home asks for no GraviScan scan activity', async () => {
     render(
       <MemoryRouter>
         <Home mode="cylinderscan" />
@@ -178,7 +176,7 @@ describe('Home page', () => {
     await waitFor(() => {
       expect(screen.getByText('Daily Workflow')).toBeInTheDocument();
     });
-    expect(mockGetScanStatus).not.toHaveBeenCalled();
+    expect(mockGetScanActivity).not.toHaveBeenCalled();
   });
 
   it('redirects to /machine-config when no config exists', async () => {

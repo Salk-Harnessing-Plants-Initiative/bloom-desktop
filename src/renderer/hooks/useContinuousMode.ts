@@ -7,6 +7,7 @@ import {
   MAX_SCAN_INTERVAL_MINUTES,
   MIN_SCAN_DURATION_MINUTES,
   MIN_SCAN_INTERVAL_MINUTES,
+  formatMinutes,
   type ScannerPanelState,
 } from '../../types/graviscan';
 import type { CadenceEstimatorInput } from '../utils/cadenceEstimator';
@@ -37,7 +38,7 @@ export interface UseContinuousModeResult {
 export const ENTER_TIMING_MESSAGE =
   'Enter an interval and a duration (in minutes) to start a continuous scan, or untick Continuous scan to scan once.';
 export const INTERVAL_RANGE_MESSAGE = `Interval must be a whole number of minutes from ${MIN_SCAN_INTERVAL_MINUTES} to ${MAX_SCAN_INTERVAL_MINUTES}.`;
-export const DURATION_RANGE_MESSAGE = `Duration must be a whole number of minutes from ${MIN_SCAN_DURATION_MINUTES} to 1,440 (24 hours).`;
+export const DURATION_RANGE_MESSAGE = `Duration must be a whole number of minutes from ${MIN_SCAN_DURATION_MINUTES} to ${formatMinutes(MAX_SCAN_DURATION_MINUTES)} (24 hours).`;
 
 /** The rig's own keys, so a station moved from the rig keeps its values. */
 const INTERVAL_STORAGE_KEY = 'graviscan:scanInterval';
@@ -66,25 +67,35 @@ function loadMinutes(
   }
 }
 
-/** A setter that also remembers each valid value on this machine. */
-function useRememberedMinutes(
-  key: string,
-  isValid: (value: number) => boolean,
-  fallback: number
-): [number | null, (value: number | null) => void] {
-  const [value, setValue] = useState<number | null>(() =>
-    loadMinutes(key, isValid, fallback)
-  );
-  const set = useCallback(
-    (next: number | null) => {
-      setValue(next);
-      if (next !== null && isValid(next)) {
-        localStorage.setItem(key, JSON.stringify(next));
-      }
-    },
-    [key, isValid]
-  );
-  return [value, set];
+/**
+ * Remember the interval and duration a continuous scan starts with, so the
+ * page opens with them next time. Called when Start is pressed, not while
+ * typing: a half-typed value (1 on the way to 1440) is never kept. An
+ * invalid or empty value is not saved.
+ */
+export function rememberTiming(
+  intervalMinutes: number | null,
+  durationMinutes: number | null
+): void {
+  try {
+    if (intervalMinutes !== null && isValidInterval(intervalMinutes)) {
+      localStorage.setItem(
+        INTERVAL_STORAGE_KEY,
+        JSON.stringify(intervalMinutes)
+      );
+    }
+    if (durationMinutes !== null && isValidDuration(durationMinutes)) {
+      localStorage.setItem(
+        DURATION_STORAGE_KEY,
+        JSON.stringify(durationMinutes)
+      );
+    }
+  } catch (error) {
+    console.error(
+      '[GraviScan] Could not remember the scan timing:',
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+  }
 }
 
 /**
@@ -101,15 +112,19 @@ export function useContinuousMode(
   // Continuous every time the page opens; the timing is the last used on
   // this machine, else the rig's defaults.
   const [isContinuous, setIsContinuous] = useState(true);
-  const [intervalMinutes, setIntervalMinutes] = useRememberedMinutes(
-    INTERVAL_STORAGE_KEY,
-    isValidInterval,
-    DEFAULT_SCAN_INTERVAL_MINUTES
+  const [intervalMinutes, setIntervalMinutes] = useState<number | null>(() =>
+    loadMinutes(
+      INTERVAL_STORAGE_KEY,
+      isValidInterval,
+      DEFAULT_SCAN_INTERVAL_MINUTES
+    )
   );
-  const [durationMinutes, setDurationMinutes] = useRememberedMinutes(
-    DURATION_STORAGE_KEY,
-    isValidDuration,
-    DEFAULT_SCAN_DURATION_MINUTES
+  const [durationMinutes, setDurationMinutes] = useState<number | null>(() =>
+    loadMinutes(
+      DURATION_STORAGE_KEY,
+      isValidDuration,
+      DEFAULT_SCAN_DURATION_MINUTES
+    )
   );
 
   const validate = useCallback((): string | null => {

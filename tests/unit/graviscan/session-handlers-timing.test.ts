@@ -17,10 +17,10 @@ vi.mock('../../../src/main/graviscan/scan-logger', () => ({
 import {
   startScan,
   getScanStatus,
+  TIMING_OUT_OF_RANGE,
 } from '../../../src/main/graviscan/session-handlers';
 
-const TIMING_ERROR =
-  'Interval must be 3–120 minutes and duration 1–1,440 minutes.';
+const TIMING_ERROR = TIMING_OUT_OF_RANGE;
 
 function createCoordinator() {
   return {
@@ -84,6 +84,12 @@ function withInterval(intervalSeconds: unknown, durationSeconds: unknown) {
 }
 
 describe('startScan timing limits', () => {
+  it('states the limits, built from the timing constants', () => {
+    expect(TIMING_OUT_OF_RANGE).toBe(
+      'Interval must be 3–120 minutes and duration 1–1,440 minutes.'
+    );
+  });
+
   let coordinator: ReturnType<typeof createCoordinator>;
   let sessionFns: ReturnType<typeof createSessionFns>;
   let openSessionRecord: ReturnType<typeof vi.fn>;
@@ -112,6 +118,8 @@ describe('startScan timing limits', () => {
     ['a duration over 24 hours', 180, 86401],
     ['a fractional duration', 180, 3600.5],
     ['an infinite duration', 180, Infinity],
+    ['an interval that is not whole minutes', 200, 3600],
+    ['a duration that is not whole minutes', 300, 3630],
   ])(
     'refuses %s before any session or row exists',
     async (_name, intervalSeconds, durationSeconds) => {

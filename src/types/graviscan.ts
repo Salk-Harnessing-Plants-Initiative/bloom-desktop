@@ -31,6 +31,26 @@ export const DEFAULT_SCAN_DURATION_MINUTES = 60;
 export const MIN_SCAN_DURATION_MINUTES = 1;
 export const MAX_SCAN_DURATION_MINUTES = 1440;
 
+/** A number of minutes as shown in messages: 1440 → "1,440". */
+export function formatMinutes(minutes: number): string {
+  return minutes.toLocaleString('en-US');
+}
+
+/**
+ * Refusal for a download while a scan (or test scan) is starting or
+ * running: the download reads from the disk the scan writes its images to.
+ * Shared with the page, which shows it as is.
+ */
+export const DOWNLOAD_DURING_SCAN =
+  'A scan is in progress. Download the images once it has finished.';
+
+/**
+ * Refusal for linking or unlinking wave metadata during a scan: the
+ * session's QR check reads the wave's link when the scan ends.
+ */
+export const METADATA_LINK_DURING_SCAN =
+  'A scan is in progress. Link or unlink wave metadata once it has finished.';
+
 /**
  * Detected scanner at runtime.
  * USB details are ephemeral and detected when scanning for devices.

@@ -4,6 +4,7 @@ import { useWaveMetadataLinks } from './hooks/useWaveMetadataLinks';
 import {
   BoxBackupProgress,
   BOX_COLLISION_ERROR_MARKER,
+  DOWNLOAD_DURING_SCAN,
 } from '../types/graviscan';
 import {
   computeDistinctValueSummary,
@@ -131,7 +132,12 @@ function ExperimentRow({
         waveNumber,
       });
       if (!result.success) {
-        setDownloadResult(`Download failed: ${result.error}`);
+        // Refused during a scan: not a failure, so shown as it is.
+        setDownloadResult(
+          result.error === DOWNLOAD_DURING_SCAN
+            ? result.error
+            : `Download failed: ${result.error}`
+        );
         return;
       }
       const inner = result.data;

@@ -16,6 +16,7 @@ import {
 } from '../../hooks/useContinuousMode';
 import type { UseTestScanResult } from '../../hooks/useTestScan';
 import { CadenceWarningBanner } from './CadenceWarningBanner';
+import { SCAN_LOCKED_HINT } from '../../graviscan/scan-lock';
 import {
   MAX_SCAN_DURATION_MINUTES,
   MAX_SCAN_INTERVAL_MINUTES,
@@ -32,8 +33,6 @@ export interface ScanControlSectionProps {
   /** Why Start Scan can't be pressed yet (a scanner not ready), or null. */
   startBlockedReason: string | null;
 }
-
-const LOCKED_HINT = 'Locked while a scan is in progress';
 
 /** An empty field is missing, not 0. */
 function minutesFrom(text: string): number | null {
@@ -77,7 +76,7 @@ export function ScanControlSection({
   // what the running scan uses (once known); no timing message then.
   const locked = scanSession.isScanning || scanSession.isStarting;
   const lockProps = locked
-    ? { disabled: true, title: LOCKED_HINT }
+    ? { disabled: true, title: SCAN_LOCKED_HINT }
     : { disabled: false };
   const running = scanSession.isScanning ? scanSession.sessionSettings : null;
   const shown = running ?? continuousMode;

@@ -21,6 +21,7 @@ import { useTestScan } from './hooks/useTestScan';
 import { unwrapGraviResult } from './utils/graviIpc';
 import { startBlockedReason } from './utils/scanStartReadiness';
 import type { GridMode } from '../types/graviscan';
+import { useScanFormLock } from './hooks/useScanFormLock';
 
 /** V600 physical bed region used for the cadence estimate's calibration
  * basis (matches cadenceEstimator.ts's own BASE_REGION_HEIGHT_MM). No
@@ -39,16 +40,22 @@ export function GraviScan() {
     useWaveNumber(experimentId);
   const { scanners, refresh: refreshScannerStatus } = useScannerStatus();
 
-  // Set once a running scan was restored: its own experiment/phenotyper
-  // then win over the saved selection, whichever answer arrives first.
+  // Set once a running scan was restored: its own experiment, phenotyper
+  // and wave then win over the saved selection, whichever answer arrives
+  // first.
   const restoredFromScanRef = useRef(false);
   const applyRestoredSelection = useCallback(
-    (selection: { experimentId: string; phenotyperId: string }) => {
+    (selection: {
+      experimentId: string;
+      phenotyperId: string;
+      waveNumber: number;
+    }) => {
       restoredFromScanRef.current = true;
       if (selection.experimentId) setExperimentId(selection.experimentId);
       if (selection.phenotyperId) setPhenotyperId(selection.phenotyperId);
+      setWaveNumber(selection.waveNumber);
     },
-    []
+    [setWaveNumber]
   );
 
   // Restore experiment/phenotyper/wave on mount so they survive navigating
@@ -63,8 +70,8 @@ export function GraviScan() {
             setExperimentId(session.experimentId);
           if (session.phenotyperId !== null)
             setPhenotyperId(session.phenotyperId);
+          if (session.waveNumber !== null) setWaveNumber(session.waveNumber);
         }
-        if (session.waveNumber !== null) setWaveNumber(session.waveNumber);
       } catch (error) {
         console.error('Failed to load session state:', error);
       } finally {
@@ -176,34 +183,11 @@ export function GraviScan() {
     onRestoreSelection: applyRestoredSelection,
   });
 
-  // The form is locked while a scan starts or runs.
-  const formLocked = scanSession.isScanning || scanSession.isStarting;
-  const lockedTitle = formLocked
-    ? 'Locked while a scan is in progress'
-    : undefined;
-
-  // When a scan ends, the timing form keeps that scan's mode and timing,
-  // ready for the next wave.
-  const { setIsContinuous, setIntervalMinutes, setDurationMinutes } =
-    continuousMode;
-  const wasScanningRef = useRef(scanSession.isScanning);
-  useEffect(() => {
-    const ended = wasScanningRef.current && !scanSession.isScanning;
-    wasScanningRef.current = scanSession.isScanning;
-    const settings = scanSession.sessionSettings;
-    if (!ended || !settings) return;
-    setIsContinuous(settings.isContinuous);
-    if (settings.isContinuous) {
-      setIntervalMinutes(settings.intervalMinutes);
-      setDurationMinutes(settings.durationMinutes);
-    }
-  }, [
-    scanSession.isScanning,
-    scanSession.sessionSettings,
-    setIsContinuous,
-    setIntervalMinutes,
-    setDurationMinutes,
-  ]);
+  // Locked while a scan starts or runs; keeps the scan's timing after.
+  const { formLocked, lockedTitle, sessionJobs } = useScanFormLock(
+    scanSession,
+    continuousMode
+  );
 
   // useScannerStatus's own mount-time fetch can only ever see the pre-scan
   // snapshot — coordinator.initialize() (which is what actually moves a
@@ -290,9 +274,7 @@ export function GraviScan() {
         updateField={plateAssignments.updateField}
         toggleSelected={plateAssignments.toggleSelected}
         locked={formLocked}
-        sessionJobs={
-          scanSession.isScanning ? scanSession.sessionSettings?.jobs : null
-        }
+        sessionJobs={sessionJobs}
       />
 
       <ScanControlSection

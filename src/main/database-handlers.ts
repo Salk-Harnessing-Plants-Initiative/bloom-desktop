@@ -16,6 +16,7 @@ import { getDatabase } from './database';
 import { scanListWhere } from './scan-filters';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { PaginatedScanSummariesResponse } from '../types/database';
+import { METADATA_LINK_DURING_SCAN } from '../types/graviscan';
 import { ImageUploader, UploadResult } from './image-uploader';
 import {
   scanUploadResponse,
@@ -1682,6 +1683,12 @@ export async function listScanSummaries(
 export function registerDatabaseHandlers(deps: {
   markMetadataDeleted: (outputDir: string) => void;
   getMainWindow?: () => BrowserWindow | null;
+  /**
+   * Whether a GraviScan scan is starting or running. While it is, wave
+   * metadata links are not changed: the session's QR check reads them
+   * when the scan ends. Absent (CylinderScan mode) means never.
+   */
+  isGraviScanBusy?: () => boolean;
 }) {
   const db = getDatabase();
 
@@ -2618,15 +2625,20 @@ export function registerDatabaseHandlers(deps: {
   // GraviScans (add-graviscan-data-layer-and-events)
   // ============================================
 
+  const scanBusy = () => deps.isGraviScanBusy?.() ?? false;
   ipcMain.handle(
     'db:experiments:linkGraviMetadata',
     (_event, experimentId, waveNumber, accessionId) =>
-      linkGraviMetadata(db, experimentId, waveNumber, accessionId)
+      scanBusy()
+        ? { success: false, error: METADATA_LINK_DURING_SCAN }
+        : linkGraviMetadata(db, experimentId, waveNumber, accessionId)
   );
   ipcMain.handle(
     'db:experiments:unlinkGraviMetadata',
     (_event, experimentId, waveNumber) =>
-      unlinkGraviMetadata(db, experimentId, waveNumber)
+      scanBusy()
+        ? { success: false, error: METADATA_LINK_DURING_SCAN }
+        : unlinkGraviMetadata(db, experimentId, waveNumber)
   );
   ipcMain.handle('db:experiments:listGraviMetadata', (_event, experimentId) =>
     listGraviMetadata(db, experimentId)

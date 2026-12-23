@@ -28,11 +28,9 @@ describe('BrowseGraviScans', () => {
   let browseByExperiment: ReturnType<typeof vi.fn>;
   let downloadImages: ReturnType<typeof vi.fn>;
   let uploadAllScans: ReturnType<typeof vi.fn>;
-  let getScanStatus: ReturnType<typeof vi.fn>;
+  let getScanActivity: ReturnType<typeof vi.fn>;
   let listGraviMetadata: ReturnType<typeof vi.fn>;
-  let intervalStartListeners: Array<() => void>;
-  let intervalCompleteListeners: Array<() => void>;
-  let cancelledListeners: Array<() => void>;
+  let activityListeners: Array<() => void>;
   let uploadProgressListeners: Array<(data: unknown) => void>;
 
   beforeEach(() => {
@@ -65,13 +63,11 @@ describe('BrowseGraviScans', () => {
         metadataLinkingAvailable: false,
       },
     });
-    getScanStatus = vi
+    getScanActivity = vi
       .fn()
-      .mockResolvedValue({ success: true, data: { isActive: false } });
+      .mockResolvedValue({ success: true, data: { busy: false } });
     listGraviMetadata = vi.fn().mockResolvedValue({ success: true, data: [] });
-    intervalStartListeners = [];
-    intervalCompleteListeners = [];
-    cancelledListeners = [];
+    activityListeners = [];
     uploadProgressListeners = [];
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -81,26 +77,15 @@ describe('BrowseGraviScans', () => {
     win.electron.gravi = {
       downloadImages,
       uploadAllScans,
-      getScanStatus,
-      onIntervalStart: vi.fn((cb: () => void) => {
-        intervalStartListeners.push(cb);
-        return vi.fn();
-      }),
-      onIntervalComplete: vi.fn((cb: () => void) => {
-        intervalCompleteListeners.push(cb);
-        return vi.fn();
-      }),
-      onCancelled: vi.fn((cb: () => void) => {
-        cancelledListeners.push(cb);
+      getScanActivity,
+      onScanActivityChanged: vi.fn((cb: () => void) => {
+        activityListeners.push(cb);
         return vi.fn();
       }),
       onUploadProgress: vi.fn((cb: (data: unknown) => void) => {
         uploadProgressListeners.push(cb);
         return vi.fn();
       }),
-      onScanStarted: vi.fn(() => vi.fn()),
-      onVerifyComplete: vi.fn(() => vi.fn()),
-      onScanError: vi.fn(() => vi.fn()),
     };
   });
 
@@ -764,37 +749,37 @@ describe('BrowseGraviScans', () => {
 
     it('shows the idle state by default', async () => {
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
       expect(
         screen.getByRole('button', { name: /^backup to box$/i })
       ).toBeEnabled();
     });
 
-    it('does not poll getScanStatus on an interval — calls it once on mount', async () => {
+    it('does not poll getScanActivity on an interval — calls it once on mount', async () => {
       vi.useFakeTimers();
       renderPage();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
-      const callsAfterMount = getScanStatus.mock.calls.length;
+      const callsAfterMount = getScanActivity.mock.calls.length;
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(10000);
       });
-      expect(getScanStatus.mock.calls.length).toBe(callsAfterMount);
+      expect(getScanActivity.mock.calls.length).toBe(callsAfterMount);
       vi.useRealTimers();
     });
 
-    it('shows "Scan in progress..." and disables the button when onIntervalStart fires and the scan is active', async () => {
+    it('shows "Scan in progress..." and disables the button when a scan starts (activity announced, busy)', async () => {
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
-      getScanStatus.mockResolvedValue({
+      getScanActivity.mockResolvedValue({
         success: true,
-        data: { isActive: true },
+        data: { busy: true },
       });
       act(() => {
-        intervalStartListeners.forEach((cb) => cb());
+        activityListeners.forEach((cb) => cb());
       });
 
       expect(
@@ -802,21 +787,21 @@ describe('BrowseGraviScans', () => {
       ).toBeDisabled();
     });
 
-    it('re-enables the button when onIntervalComplete fires and the scan has ended', async () => {
-      getScanStatus.mockResolvedValue({
+    it('re-enables the button when the scan ends (activity announced, not busy)', async () => {
+      getScanActivity.mockResolvedValue({
         success: true,
-        data: { isActive: true },
+        data: { busy: true },
       });
       renderPage();
       expect(
         await screen.findByRole('button', { name: /scan in progress/i })
       ).toBeDisabled();
 
-      getScanStatus.mockResolvedValue({
+      getScanActivity.mockResolvedValue({
         success: true,
-        data: { isActive: false },
+        data: { busy: false },
       });
-      act(() => intervalCompleteListeners.forEach((cb) => cb()));
+      act(() => activityListeners.forEach((cb) => cb()));
 
       expect(
         await screen.findByRole('button', { name: /^backup to box$/i })
@@ -832,7 +817,7 @@ describe('BrowseGraviScans', () => {
       );
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -886,7 +871,7 @@ describe('BrowseGraviScans', () => {
       });
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -926,7 +911,7 @@ describe('BrowseGraviScans', () => {
       });
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -973,7 +958,7 @@ describe('BrowseGraviScans', () => {
       });
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -1005,7 +990,7 @@ describe('BrowseGraviScans', () => {
       });
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -1048,7 +1033,7 @@ describe('BrowseGraviScans', () => {
       });
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -1085,7 +1070,7 @@ describe('BrowseGraviScans', () => {
       });
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -1110,7 +1095,7 @@ describe('BrowseGraviScans', () => {
       });
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -1148,7 +1133,7 @@ describe('BrowseGraviScans', () => {
       });
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -1182,7 +1167,7 @@ describe('BrowseGraviScans', () => {
       });
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -1225,7 +1210,7 @@ describe('BrowseGraviScans', () => {
       });
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -1266,7 +1251,7 @@ describe('BrowseGraviScans', () => {
       });
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -1311,7 +1296,7 @@ describe('BrowseGraviScans', () => {
       });
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -1333,7 +1318,7 @@ describe('BrowseGraviScans', () => {
       uploadAllScans.mockRejectedValue(new Error('IPC channel closed'));
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -1352,7 +1337,7 @@ describe('BrowseGraviScans', () => {
     it('the backup result banner has a dismiss control that clears it', async () => {
       const user = userEvent.setup();
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       await user.click(
         screen.getByRole('button', { name: /^backup to box$/i })
@@ -1384,7 +1369,7 @@ describe('BrowseGraviScans', () => {
         },
       });
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       vi.useFakeTimers();
       try {
@@ -1429,7 +1414,7 @@ describe('BrowseGraviScans', () => {
         },
       });
       renderPage();
-      await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+      await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
 
       vi.useFakeTimers();
       try {

@@ -19,38 +19,36 @@ import { UnsavedChangesProvider } from '../../../src/renderer/contexts/UnsavedCh
 
 const UNAVAILABLE = 'Not available while a scan is in progress';
 
-let scanStartedListeners: Array<() => void>;
-let cancelledListeners: Array<() => void>;
-const getScanStatus = vi.fn();
+let activityListeners: Array<() => void>;
+const getScanActivity = vi.fn();
 
-function status(isActive: boolean) {
-  return { success: true, data: isActive ? { isActive: true } : null };
+function status(busy: boolean) {
+  return { success: true, data: { busy } };
+}
+
+/** The main process announces a change of scan activity. */
+async function announce(busy: boolean) {
+  getScanActivity.mockResolvedValue(status(busy));
+  await act(async () => activityListeners.forEach((cb) => cb()));
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  scanStartedListeners = [];
-  cancelledListeners = [];
-  getScanStatus.mockResolvedValue(status(false));
+  activityListeners = [];
+  getScanActivity.mockResolvedValue(status(false));
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const win = global.window as any;
   win.electron = {
     ...win.electron,
     scanner: { getScannerId: vi.fn().mockResolvedValue('TestScanner') },
     gravi: {
-      getScanStatus,
-      onScanStarted: vi.fn((cb: () => void) => {
-        scanStartedListeners.push(cb);
+      getScanActivity,
+      onScanActivityChanged: vi.fn((cb: () => void) => {
+        activityListeners.push(cb);
         return () => {};
       }),
-      onCancelled: vi.fn((cb: () => void) => {
-        cancelledListeners.push(cb);
-        return () => {};
-      }),
-      onIntervalStart: vi.fn(() => () => {}),
       onIntervalComplete: vi.fn(() => () => {}),
-      onVerifyComplete: vi.fn(() => () => {}),
-      onScanError: vi.fn(() => () => {}),
+      onCancelled: vi.fn(() => () => {}),
       onWedgeDetected: vi.fn(() => () => {}),
       retryScanner: vi.fn().mockResolvedValue({ success: true }),
       onUploadProgress: vi.fn(() => () => {}),
@@ -88,7 +86,7 @@ const link = (name: RegExp) => screen.getByRole('link', { name });
 
 describe('Layout during a GraviScan scan', () => {
   it('keeps Experiments and Metadata from opening, and says why', async () => {
-    getScanStatus.mockResolvedValue(status(true));
+    getScanActivity.mockResolvedValue(status(true));
     renderLayout('graviscan');
 
     await waitFor(() =>
@@ -102,7 +100,7 @@ describe('Layout during a GraviScan scan', () => {
   });
 
   it('still lets the operator open Browse GraviScans', async () => {
-    getScanStatus.mockResolvedValue(status(true));
+    getScanActivity.mockResolvedValue(status(true));
     renderLayout('graviscan');
     await waitFor(() =>
       expect(link(/^metadata$/i)).toHaveAttribute('aria-disabled', 'true')
@@ -114,14 +112,13 @@ describe('Layout during a GraviScan scan', () => {
   });
 
   it('makes them available again once the scan has ended', async () => {
-    getScanStatus.mockResolvedValue(status(true));
+    getScanActivity.mockResolvedValue(status(true));
     renderLayout('graviscan');
     await waitFor(() =>
       expect(link(/^experiments$/i)).toHaveAttribute('aria-disabled', 'true')
     );
 
-    getScanStatus.mockResolvedValue(status(false));
-    await act(async () => cancelledListeners.forEach((cb) => cb()));
+    await announce(false);
 
     await waitFor(() =>
       expect(link(/^experiments$/i)).not.toHaveAttribute('aria-disabled')
@@ -131,24 +128,42 @@ describe('Layout during a GraviScan scan', () => {
     expect(screen.getByText('Experiments content')).toBeInTheDocument();
   });
 
-  it('locks them when a scan starts while the app is open', async () => {
+  it('locks them from the Start click, while the scanners are still starting', async () => {
     renderLayout('graviscan');
-    await waitFor(() => expect(getScanStatus).toHaveBeenCalled());
+    await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
     expect(link(/^metadata$/i)).not.toHaveAttribute('aria-disabled');
 
-    getScanStatus.mockResolvedValue(status(true));
-    await act(async () => scanStartedListeners.forEach((cb) => cb()));
+    // Start accepted: the main process is busy before any session exists.
+    await announce(true);
 
     await waitFor(() =>
       expect(link(/^metadata$/i)).toHaveAttribute('aria-disabled', 'true')
     );
   });
 
-  it('leaves CylinderScan alone: Experiments opens, and no GraviScan status is asked for', async () => {
+  it('unlocks them after a Test Scan, which ends with no QR check (#584)', async () => {
+    renderLayout('graviscan');
+    await waitFor(() => expect(getScanActivity).toHaveBeenCalled());
+    await announce(true);
+    await waitFor(() =>
+      expect(link(/^metadata$/i)).toHaveAttribute('aria-disabled', 'true')
+    );
+
+    // The Test Scan's session is cleared; no verify event follows.
+    await announce(false);
+
+    await waitFor(() =>
+      expect(link(/^metadata$/i)).not.toHaveAttribute('aria-disabled')
+    );
+    fireEvent.click(link(/^metadata$/i));
+    expect(screen.getByText('Metadata content')).toBeInTheDocument();
+  });
+
+  it('leaves CylinderScan alone: Experiments opens, and no GraviScan scan activity is asked for', async () => {
     renderLayout('cylinderscan');
 
     fireEvent.click(link(/^experiments$/i));
     expect(screen.getByText('Experiments content')).toBeInTheDocument();
-    expect(getScanStatus).not.toHaveBeenCalled();
+    expect(getScanActivity).not.toHaveBeenCalled();
   });
 });

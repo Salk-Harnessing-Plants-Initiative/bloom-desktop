@@ -9,6 +9,7 @@ import type {
 import type { GraviLastSession } from '../../types/electron';
 import { useWedgeContext } from '../contexts/WedgeContext';
 import { unwrapGraviResult } from '../utils/graviIpc';
+import { rememberTiming } from './useContinuousMode';
 
 export interface UseScanSessionParams {
   experimentId: string | null;
@@ -34,6 +35,7 @@ export interface UseScanSessionParams {
   onRestoreSelection?: (selection: {
     experimentId: string;
     phenotyperId: string;
+    waveNumber: number;
   }) => void;
 }
 
@@ -649,6 +651,31 @@ export function useScanSession(
       dispatch({ type: 'INTERVAL_WAITING' });
     });
 
+    // The main process announces every change of scan activity. A session
+    // it no longer has ends here too: a session-wide failure sends only a
+    // scan-error, which left the form locked (#584). The error stays shown.
+    const cleanupActivity = gravi.onScanActivityChanged?.(() => {
+      if (!stateRef.current.isScanning || isStartingRef.current) return;
+      gravi
+        .getScanActivity()
+        .then((result) => {
+          if (
+            result.success &&
+            !result.data.busy &&
+            stateRef.current.isScanning &&
+            !isStartingRef.current
+          ) {
+            dispatch({ type: 'SCAN_ENDED' });
+          }
+        })
+        .catch((error: unknown) => {
+          console.error(
+            '[GraviScan] Scan activity check failed:',
+            error instanceof Error ? error.message : 'Unknown error'
+          );
+        });
+    });
+
     return () => {
       cleanupComplete();
       cleanupError();
@@ -657,6 +684,7 @@ export function useScanSession(
       cleanupCancelled();
       cleanupStarted();
       cleanupIntervalWaiting?.();
+      cleanupActivity?.();
       cleanupVerifyStarted();
       cleanupVerifyResult();
       cleanupVerifyComplete();
@@ -735,6 +763,7 @@ export function useScanSession(
       onRestoreSelection?.({
         experimentId: restoredContext.experimentId,
         phenotyperId: restoredContext.phenotyperId,
+        waveNumber: restoredContext.waveNumber,
       });
       jobTemplateRef.current = jobs;
       completedKeysRef.current = new Set(
@@ -970,6 +999,9 @@ export function useScanSession(
           ? Math.ceil(durationSeconds / intervalSeconds)
           : 1
         : 1;
+
+      // The page opens with the timing last started on this machine.
+      if (isContinuous) rememberTiming(intervalMinutes, durationMinutes);
 
       const result = unwrapGraviResult<{
         success: boolean;
