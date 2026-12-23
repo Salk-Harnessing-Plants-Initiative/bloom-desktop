@@ -294,4 +294,127 @@ describe('useScanSession restoring a session it did not start (#506 review)', ()
       expect(result.current.progressByScanner['sc-1']).toBe(50);
     });
   });
+
+  describe("follows the session's own mode, not the page's checkbox", () => {
+    function completeBoth() {
+      for (const plate of ['00', '01']) {
+        fire('ScanComplete', {
+          scanner_id: 'sc-1',
+          plate_index: plate,
+          path: `/out/${plate}.tif`,
+        });
+      }
+    }
+
+    it('keeps a restored continuous session running after a cycle, on an unticked page', async () => {
+      const marker = 'graviscan:session-in-progress:exp-1:1';
+      localStorage.setItem(marker, JSON.stringify({ expectedCycles: 3 }));
+      getScanStatus.mockResolvedValue(running({ isContinuous: true }));
+      const { result } = renderHook(
+        () => useScanSession({ ...params(), isContinuous: false }),
+        { wrapper }
+      );
+      await waitFor(() => expect(result.current.isScanning).toBe(true));
+
+      completeBoth();
+      expect(result.current.isScanning).toBe(true);
+      // Its abnormal-termination marker stays until the session really ends.
+      expect(localStorage.getItem(marker)).not.toBeNull();
+
+      fire('CycleComplete', { cycle: 1 });
+      expect(result.current.currentCycle).toBe(2);
+      expect(Object.keys(result.current.pendingJobs).sort()).toEqual([
+        'sc-1:00',
+        'sc-1:01',
+      ]);
+
+      fire('IntervalComplete', {});
+      expect(result.current.isScanning).toBe(false);
+      expect(localStorage.getItem(marker)).toBeNull();
+    });
+
+    it('ends a restored single scan when its plates are done, on a ticked page', async () => {
+      getScanStatus.mockResolvedValue(
+        running({ isContinuous: false, totalCycles: 1 })
+      );
+      const { result } = renderHook(
+        () => useScanSession({ ...params(), isContinuous: true }),
+        { wrapper }
+      );
+      await waitFor(() => expect(result.current.isScanning).toBe(true));
+
+      completeBoth();
+      expect(result.current.isScanning).toBe(false);
+    });
+
+    it('uses the mode of a session picked up when its first image starts', async () => {
+      const { result } = renderHook(
+        () => useScanSession({ ...params(), isContinuous: false }),
+        { wrapper }
+      );
+      await settle();
+
+      getScanStatus.mockResolvedValue(running({ isContinuous: true }));
+      fire('ScanStarted', {
+        scanner_id: 'sc-1',
+        plate_index: '00',
+        cycle_number: 1,
+      });
+      await waitFor(() => expect(result.current.isScanning).toBe(true));
+
+      completeBoth();
+      expect(result.current.isScanning).toBe(true);
+    });
+
+    describe('the checkbox changing during a session the page started', () => {
+      const assignments = {
+        'sc-1': ['00', '01'].map((plateIndex) => ({
+          plateIndex,
+          plantBarcode: `PLATE_${plateIndex}`,
+          transplantDate: null,
+          customNote: null,
+          selected: true,
+        })),
+      };
+
+      async function startOwn(isContinuous: boolean) {
+        const gravi = (global.window as any).electron.gravi;
+        gravi.startScan.mockResolvedValue({
+          success: true,
+          data: { success: true, sessionId: 'own-sess', outputPaths: {} },
+        });
+        const hook = renderHook(
+          (props: { isContinuous: boolean }) =>
+            useScanSession({
+              ...params(),
+              assignmentsByScanner: assignments,
+              isContinuous: props.isContinuous,
+            }),
+          { wrapper, initialProps: { isContinuous } }
+        );
+        await settle();
+        await act(async () => {
+          await hook.result.current.startScan();
+        });
+        expect(hook.result.current.isScanning).toBe(true);
+        return hook;
+      }
+
+      it('still ends a single scan when its plates are done', async () => {
+        const { result, rerender } = await startOwn(false);
+        rerender({ isContinuous: true });
+
+        completeBoth();
+        expect(result.current.isScanning).toBe(false);
+      });
+
+      it('keeps a continuous scan running after a cycle', async () => {
+        const { result, rerender } = await startOwn(true);
+        rerender({ isContinuous: false });
+
+        completeBoth();
+        expect(result.current.isScanning).toBe(true);
+      });
+    });
+  });
 });

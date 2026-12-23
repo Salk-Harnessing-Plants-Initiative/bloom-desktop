@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
 import {
-  MIN_SCAN_INTERVAL_MINUTES,
   createPlateAssignments,
   type ScannerPanelState,
 } from '../../types/graviscan';
@@ -15,17 +14,27 @@ export interface UseContinuousModeParams {
 export interface UseContinuousModeResult {
   isContinuous: boolean;
   setIsContinuous: (value: boolean) => void;
-  intervalMinutes: number;
-  setIntervalMinutes: (value: number) => void;
-  durationMinutes: number;
-  setDurationMinutes: (value: number) => void;
-  /** Real-time validation error, or `null` if the current interval is
-   * safe to start a continuous scan with. Checked before `startScan()`
-   * is ever called — the screen does not rely solely on an upstream
-   * form-level minimum-interval clamp (design.md known-bug-avoidance:
-   * divide-by-zero guard). */
+  /** Minutes between cycles; `null` while the field is empty. */
+  intervalMinutes: number | null;
+  setIntervalMinutes: (value: number | null) => void;
+  /** Minutes the continuous scan runs for; `null` while the field is empty. */
+  durationMinutes: number | null;
+  setDurationMinutes: (value: number | null) => void;
+  /** Why Start Scan can't be pressed with this timing, or `null`. A
+   * continuous scan needs an interval and a duration, both more than 0
+   * (a duration of 0 would mean zero cycles); a single scan needs neither.
+   * Checked before `startScan()` is ever called. */
   validate: () => string | null;
   cadenceContext: CadenceEstimatorInput;
+}
+
+export const ENTER_TIMING_MESSAGE =
+  'Enter an interval and a duration (in minutes) to start a continuous scan.';
+export const POSITIVE_TIMING_MESSAGE =
+  'Interval and duration must be more than 0 minutes.';
+
+function isPositive(value: number): boolean {
+  return Number.isFinite(value) && value > 0;
 }
 
 /**
@@ -39,18 +48,21 @@ export function useContinuousMode(
 ): UseContinuousModeResult {
   const { scannerStates, dpi, regionMm } = params;
 
-  const [isContinuous, setIsContinuous] = useState(false);
-  const [intervalMinutes, setIntervalMinutes] = useState(
-    MIN_SCAN_INTERVAL_MINUTES
-  );
-  const [durationMinutes, setDurationMinutes] = useState(60);
+  // Continuous by default; the operator types the timing each time.
+  const [isContinuous, setIsContinuous] = useState(true);
+  const [intervalMinutes, setIntervalMinutes] = useState<number | null>(null);
+  const [durationMinutes, setDurationMinutes] = useState<number | null>(null);
 
   const validate = useCallback((): string | null => {
-    if (!Number.isFinite(intervalMinutes) || intervalMinutes <= 0) {
-      return 'Interval must be a positive number of minutes.';
+    if (!isContinuous) return null;
+    if (intervalMinutes === null || durationMinutes === null) {
+      return ENTER_TIMING_MESSAGE;
+    }
+    if (!isPositive(intervalMinutes) || !isPositive(durationMinutes)) {
+      return POSITIVE_TIMING_MESSAGE;
     }
     return null;
-  }, [intervalMinutes]);
+  }, [isContinuous, intervalMinutes, durationMinutes]);
 
   const cadenceContext = useMemo<CadenceEstimatorInput>(() => {
     const platesPerScanner = scannerStates.length
