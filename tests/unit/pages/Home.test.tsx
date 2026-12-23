@@ -29,6 +29,17 @@ const mockPythonAPI = {
   onError: vi.fn().mockReturnValue(vi.fn()),
 };
 
+const mockGetScanStatus = vi.fn();
+const mockGraviAPI = {
+  getScanStatus: mockGetScanStatus,
+  onScanStarted: vi.fn(() => () => {}),
+  onIntervalStart: vi.fn(() => () => {}),
+  onIntervalComplete: vi.fn(() => () => {}),
+  onCancelled: vi.fn(() => () => {}),
+  onVerifyComplete: vi.fn(() => () => {}),
+  onScanError: vi.fn(() => () => {}),
+};
+
 const mockGetRecent = vi.fn().mockResolvedValue({ success: true, data: [] });
 const mockGetFailedUploadCount = vi
   .fn()
@@ -37,6 +48,7 @@ const mockGetFailedUploadCount = vi
 beforeEach(() => {
   vi.clearAllMocks();
   mockConfigAPI.exists.mockResolvedValue(true);
+  mockGetScanStatus.mockResolvedValue({ success: true, data: null });
   mockGetRecent.mockResolvedValue({ success: true, data: [] });
   mockGetFailedUploadCount.mockResolvedValue({
     success: true,
@@ -50,6 +62,7 @@ beforeEach(() => {
       ...win.electron,
       config: mockConfigAPI,
       python: mockPythonAPI,
+      gravi: mockGraviAPI,
       database: {
         ...win.electron?.database,
         scans: {
@@ -135,6 +148,37 @@ describe('Home page', () => {
 
     fireEvent.click(screen.getByTestId('workflow-step-capture-scan'));
     expect(mockNavigate).toHaveBeenCalledWith('/capture-scan');
+  });
+
+  it('GraviScan Metadata and Experiments cards are unavailable while a scan is running', async () => {
+    mockGetScanStatus.mockResolvedValue({
+      success: true,
+      data: { isActive: true },
+    });
+    render(
+      <MemoryRouter>
+        <Home mode="graviscan" />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('workflow-step-experiments')).toBeDisabled();
+    });
+    expect(screen.getByTestId('workflow-step-metadata')).toBeDisabled();
+    expect(screen.getByTestId('workflow-step-capture-scan')).not.toBeDisabled();
+  });
+
+  it('CylinderScan Home asks for no GraviScan scan status', async () => {
+    render(
+      <MemoryRouter>
+        <Home mode="cylinderscan" />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Daily Workflow')).toBeInTheDocument();
+    });
+    expect(mockGetScanStatus).not.toHaveBeenCalled();
   });
 
   it('redirects to /machine-config when no config exists', async () => {

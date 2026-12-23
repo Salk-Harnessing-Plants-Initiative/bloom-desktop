@@ -1,7 +1,16 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useContinuousMode } from '../../../src/renderer/hooks/useContinuousMode';
+import {
+  useContinuousMode,
+  ENTER_TIMING_MESSAGE,
+  INTERVAL_RANGE_MESSAGE,
+  DURATION_RANGE_MESSAGE,
+} from '../../../src/renderer/hooks/useContinuousMode';
 import type { ScannerPanelState } from '../../../src/types/graviscan';
+
+// The rig's own storage keys, so a rig station keeps its values.
+const INTERVAL_KEY = 'graviscan:scanInterval';
+const DURATION_KEY = 'graviscan:scanDuration';
 
 function scanner(
   overrides: Partial<ScannerPanelState> = {}
@@ -22,9 +31,9 @@ function scanner(
 }
 
 describe('useContinuousMode', () => {
-  const ENTER_BOTH =
-    'Enter an interval and a duration (in minutes) to start a continuous scan.';
-  const MORE_THAN_ZERO = 'Interval and duration must be more than 0 minutes.';
+  beforeEach(() => {
+    localStorage.clear();
+  });
 
   function render() {
     return renderHook(() =>
@@ -36,51 +45,111 @@ describe('useContinuousMode', () => {
     );
   }
 
-  it('opens in continuous mode with the interval and duration empty', () => {
-    const { result } = render();
-    expect(result.current.isContinuous).toBe(true);
-    expect(result.current.intervalMinutes).toBeNull();
-    expect(result.current.durationMinutes).toBeNull();
-    expect(result.current.validate()).toBe(ENTER_BOTH);
-  });
-
-  it('asks for both values until both are filled in', () => {
-    const { result } = render();
-    act(() => result.current.setIntervalMinutes(5));
-    expect(result.current.validate()).toBe(ENTER_BOTH);
-    act(() => result.current.setDurationMinutes(60));
-    expect(result.current.validate()).toBeNull();
-    act(() => result.current.setIntervalMinutes(null));
-    expect(result.current.validate()).toBe(ENTER_BOTH);
-  });
-
-  it('rejects a zero-or-negative interval or duration before it would ever reach startScan()', () => {
-    const { result } = render();
-    act(() => {
-      result.current.setIntervalMinutes(5);
-      result.current.setDurationMinutes(60);
+  describe('defaults and remembered values, as on the rig', () => {
+    it('opens in continuous mode with 5 and 60 minutes when nothing is stored', () => {
+      const { result } = render();
+      expect(result.current.isContinuous).toBe(true);
+      expect(result.current.intervalMinutes).toBe(5);
+      expect(result.current.durationMinutes).toBe(60);
+      expect(result.current.validate()).toBeNull();
     });
 
-    act(() => result.current.setIntervalMinutes(0));
-    expect(result.current.validate()).toBe(MORE_THAN_ZERO);
-    act(() => result.current.setIntervalMinutes(-5));
-    expect(result.current.validate()).toBe(MORE_THAN_ZERO);
-    act(() => result.current.setIntervalMinutes(5));
-    expect(result.current.validate()).toBeNull();
+    it('opens with the last values stored on this machine', () => {
+      localStorage.setItem(INTERVAL_KEY, '10');
+      localStorage.setItem(DURATION_KEY, '120');
+      const { result } = render();
+      expect(result.current.intervalMinutes).toBe(10);
+      expect(result.current.durationMinutes).toBe(120);
+    });
 
-    // A duration of 0 would give a session of zero cycles.
-    act(() => result.current.setDurationMinutes(0));
-    expect(result.current.validate()).toBe(MORE_THAN_ZERO);
-    act(() => result.current.setDurationMinutes(Number.NaN));
-    expect(result.current.validate()).toBe(MORE_THAN_ZERO);
+    it.each(['1', '121', '2.5', '"abc"', 'not json'])(
+      'ignores a stored interval of %s',
+      (stored) => {
+        localStorage.setItem(INTERVAL_KEY, stored);
+        expect(render().result.current.intervalMinutes).toBe(5);
+      }
+    );
+
+    it.each(['0', '1441', 'null'])(
+      'ignores a stored duration of %s',
+      (stored) => {
+        localStorage.setItem(DURATION_KEY, stored);
+        expect(render().result.current.durationMinutes).toBe(60);
+      }
+    );
+
+    it('stores a valid value when it changes, and not an empty or invalid one', () => {
+      const { result } = render();
+      act(() => result.current.setIntervalMinutes(10));
+      act(() => result.current.setDurationMinutes(90));
+      expect(localStorage.getItem(INTERVAL_KEY)).toBe('10');
+      expect(localStorage.getItem(DURATION_KEY)).toBe('90');
+
+      act(() => result.current.setIntervalMinutes(2));
+      act(() => result.current.setDurationMinutes(null));
+      expect(localStorage.getItem(INTERVAL_KEY)).toBe('10');
+      expect(localStorage.getItem(DURATION_KEY)).toBe('90');
+    });
+
+    it('does not remember the mode', () => {
+      const first = render();
+      act(() => first.result.current.setIsContinuous(false));
+      first.unmount();
+      expect(render().result.current.isContinuous).toBe(true);
+    });
   });
 
-  it('needs no interval or duration for a single scan', () => {
-    const { result } = render();
-    act(() => result.current.setIsContinuous(false));
-    expect(result.current.validate()).toBeNull();
-    act(() => result.current.setIntervalMinutes(0));
-    expect(result.current.validate()).toBeNull();
+  describe('limits', () => {
+    it.each([2, 121, 2.5, 0, -5, Number.NaN])(
+      'refuses an interval of %s',
+      (value) => {
+        const { result } = render();
+        act(() => result.current.setIntervalMinutes(value));
+        expect(result.current.validate()).toBe(INTERVAL_RANGE_MESSAGE);
+      }
+    );
+
+    it.each([0, 1441, 2.5, Number.NaN])('refuses a duration of %s', (value) => {
+      const { result } = render();
+      act(() => result.current.setDurationMinutes(value));
+      expect(result.current.validate()).toBe(DURATION_RANGE_MESSAGE);
+    });
+
+    it.each([
+      [3, 1],
+      [120, 1440],
+    ])('accepts %s and %s minutes', (interval, duration) => {
+      const { result } = render();
+      act(() => {
+        result.current.setIntervalMinutes(interval);
+        result.current.setDurationMinutes(duration);
+      });
+      expect(result.current.validate()).toBeNull();
+    });
+
+    it('asks for a value, and how to scan once, while a field is empty', () => {
+      const { result } = render();
+      act(() => result.current.setDurationMinutes(null));
+      expect(result.current.validate()).toBe(ENTER_TIMING_MESSAGE);
+      expect(ENTER_TIMING_MESSAGE).toBe(
+        'Enter an interval and a duration (in minutes) to start a continuous scan, or untick Continuous scan to scan once.'
+      );
+      expect(INTERVAL_RANGE_MESSAGE).toBe(
+        'Interval must be a whole number of minutes from 3 to 120.'
+      );
+      expect(DURATION_RANGE_MESSAGE).toBe(
+        'Duration must be a whole number of minutes from 1 to 1,440 (24 hours).'
+      );
+    });
+
+    it('needs no interval or duration for a single scan', () => {
+      const { result } = render();
+      act(() => result.current.setIsContinuous(false));
+      act(() => result.current.setIntervalMinutes(null));
+      expect(result.current.validate()).toBeNull();
+      act(() => result.current.setIntervalMinutes(0));
+      expect(result.current.validate()).toBeNull();
+    });
   });
 
   it('assembles cadenceContext with platesPerScanner from real gridMode values, not a hardcoded constant', () => {

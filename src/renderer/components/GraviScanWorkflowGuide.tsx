@@ -67,12 +67,28 @@ const SETUP_STEPS: DailyWorkflowStep[] = [
 ];
 
 /**
+ * Setup steps that can't be opened during a scan: they change a wave's
+ * metadata links and so its plate assignments, which the running scan has
+ * already recorded. The sidebar blocks the same two pages (Layout.tsx).
+ */
+const UNAVAILABLE_DURING_SCAN = new Set(['metadata', 'experiments']);
+export const UNAVAILABLE_DURING_SCAN_HINT =
+  'Not available while a scan is in progress';
+
+interface GraviScanWorkflowGuideProps {
+  /** A GraviScan scan session is running (see useGraviScanActive). */
+  scanActive?: boolean;
+}
+
+/**
  * GraviScan-only workflow guide. Restructures the prior flat numbered
  * list into a prominent Daily Workflow section (scanner check, capture,
  * browse) and a less-prominent, unordered Setup section (#328 piece 2) —
  * mirrors CylinderScanWorkflowGuide.tsx's pattern (#175).
  */
-export function GraviScanWorkflowGuide() {
+export function GraviScanWorkflowGuide({
+  scanActive = false,
+}: GraviScanWorkflowGuideProps) {
   const navigate = useNavigate();
 
   return (
@@ -114,22 +130,34 @@ export function GraviScanWorkflowGuide() {
       <div>
         <h2 className="text-lg font-medium mb-4 text-gray-500">Setup</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {SETUP_STEPS.map((step) => (
-            <button
-              key={step.id}
-              onClick={() => navigate(step.route)}
-              data-testid={`workflow-step-${step.id}`}
-              className="flex items-start gap-4 p-4 bg-white rounded-lg shadow hover:shadow-md hover:bg-lime-50 transition-all text-left cursor-pointer border border-gray-200"
-            >
-              <div>
-                <h3 className="font-semibold text-gray-800">
-                  <span className="mr-2">{step.icon}</span>
-                  {step.title}
-                </h3>
-                <p className="text-sm text-gray-600 mt-1">{step.description}</p>
-              </div>
-            </button>
-          ))}
+          {SETUP_STEPS.map((step) => {
+            const unavailable =
+              scanActive && UNAVAILABLE_DURING_SCAN.has(step.id);
+            return (
+              <button
+                key={step.id}
+                onClick={() => navigate(step.route)}
+                disabled={unavailable}
+                title={unavailable ? UNAVAILABLE_DURING_SCAN_HINT : undefined}
+                data-testid={`workflow-step-${step.id}`}
+                className={`flex items-start gap-4 p-4 bg-white rounded-lg shadow transition-all text-left border border-gray-200 ${
+                  unavailable
+                    ? 'opacity-50 cursor-not-allowed'
+                    : 'hover:shadow-md hover:bg-lime-50 cursor-pointer'
+                }`}
+              >
+                <div>
+                  <h3 className="font-semibold text-gray-800">
+                    <span className="mr-2">{step.icon}</span>
+                    {step.title}
+                  </h3>
+                  <p className="text-sm text-gray-600 mt-1">
+                    {step.description}
+                  </p>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>

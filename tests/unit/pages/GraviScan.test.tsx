@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, waitFor, act } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
 const {
@@ -304,5 +304,138 @@ describe('GraviScan screen composition', () => {
         expect.objectContaining({ waveNumber: 2 })
       )
     );
+  });
+  describe('during a scan (locked form)', () => {
+    const SETTINGS = {
+      isContinuous: true,
+      intervalMinutes: 3,
+      durationMinutes: 30,
+      experimentId: 'exp-1',
+      phenotyperId: 'pheno-1',
+      waveNumber: 2,
+      jobs: {
+        'sc-1:00': {
+          scannerId: 'sc-1',
+          plateIndex: '00',
+          outputPath: '/out/00.tif',
+          plantBarcode: 'SCAN_BARCODE',
+          transplantDate: null,
+          customNote: null,
+          gridMode: '2grid',
+          status: 'pending',
+        },
+      },
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const session = mockScanSession as any;
+
+    afterEach(() => {
+      session.isScanning = false;
+      session.isStarting = false;
+      session.sessionSettings = null;
+      mockContinuousMode.setIsContinuous.mockClear();
+      mockContinuousMode.setIntervalMinutes.mockClear();
+      mockContinuousMode.setDurationMinutes.mockClear();
+    });
+
+    it('locks the experiment/phenotyper/wave selectors while the scan is starting', () => {
+      session.isStarting = true;
+      render(<GraviScan />);
+      expect(document.querySelector('.experiment-chooser')).toBeDisabled();
+      expect(document.querySelector('.phenotyper-chooser')).toBeDisabled();
+      expect(screen.getByLabelText(/wave/i)).toBeDisabled();
+    });
+
+    it("locks the plate grid and shows the running scan's own plates", () => {
+      session.isScanning = true;
+      session.sessionSettings = SETTINGS;
+      render(<GraviScan />);
+      expect(screen.getByDisplayValue('SCAN_BARCODE')).toBeDisabled();
+      expect(screen.queryByDisplayValue('PLATE_007')).not.toBeInTheDocument();
+    });
+
+    it("applies a restored session's experiment and phenotyper", async () => {
+      render(<GraviScan />);
+      const params = useScanSessionSpy.mock.calls.at(-1)![0];
+      act(() =>
+        params.onRestoreSelection({
+          experimentId: 'exp-9',
+          phenotyperId: 'pheno-9',
+        })
+      );
+      await waitFor(() =>
+        expect(usePlateAssignmentsSpy).toHaveBeenLastCalledWith(
+          expect.objectContaining({ experimentId: 'exp-9' })
+        )
+      );
+      expect(useScanSessionSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({ phenotyperId: 'pheno-9' })
+      );
+    });
+
+    it('keeps the saved selection from overriding a restored session', async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const win = global.window as any;
+      let answer!: (value: unknown) => void;
+      win.electron.session.get = vi.fn(
+        () => new Promise((resolve) => (answer = resolve))
+      );
+      render(<GraviScan />);
+      const params = useScanSessionSpy.mock.calls.at(-1)![0];
+      act(() =>
+        params.onRestoreSelection({
+          experimentId: 'exp-9',
+          phenotyperId: 'pheno-9',
+        })
+      );
+      await act(async () =>
+        answer({
+          experimentId: 'exp-old',
+          phenotyperId: 'pheno-old',
+          waveNumber: null,
+        })
+      );
+      expect(useScanSessionSpy).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          experimentId: 'exp-9',
+          phenotyperId: 'pheno-9',
+        })
+      );
+    });
+
+    it("unlocks with the scan's timing when a continuous scan ends", () => {
+      session.isScanning = true;
+      session.sessionSettings = SETTINGS;
+      const { rerender } = render(<GraviScan />);
+      expect(mockContinuousMode.setIntervalMinutes).not.toHaveBeenCalled();
+
+      session.isScanning = false;
+      rerender(<GraviScan />);
+      expect(mockContinuousMode.setIsContinuous).toHaveBeenCalledWith(true);
+      expect(mockContinuousMode.setIntervalMinutes).toHaveBeenCalledWith(3);
+      expect(mockContinuousMode.setDurationMinutes).toHaveBeenCalledWith(30);
+    });
+
+    it('unlocks in single mode, timing unchanged, when a single scan ends', () => {
+      session.isScanning = true;
+      session.sessionSettings = {
+        ...SETTINGS,
+        isContinuous: false,
+        intervalMinutes: null,
+        durationMinutes: null,
+      };
+      const { rerender } = render(<GraviScan />);
+      session.isScanning = false;
+      rerender(<GraviScan />);
+      expect(mockContinuousMode.setIsContinuous).toHaveBeenCalledWith(false);
+      expect(mockContinuousMode.setIntervalMinutes).not.toHaveBeenCalled();
+      expect(mockContinuousMode.setDurationMinutes).not.toHaveBeenCalled();
+    });
+
+    it('changes nothing on a page that opens with no scan running', () => {
+      session.sessionSettings = SETTINGS;
+      render(<GraviScan />);
+      expect(mockContinuousMode.setIsContinuous).not.toHaveBeenCalled();
+    });
   });
 });

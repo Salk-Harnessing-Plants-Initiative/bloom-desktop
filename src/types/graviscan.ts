@@ -20,6 +20,18 @@ export type GraviWedgeEvent = WedgeDetectedEvent;
 export const MIN_SCAN_INTERVAL_MINUTES = 3;
 
 /**
+ * Continuous-scan timing defaults and limits, in whole minutes — the same
+ * values the rig's Capture Scan uses. The page opens with the defaults (or
+ * the last values used on the machine) and refuses anything outside the
+ * limits; the main process refuses it too.
+ */
+export const DEFAULT_SCAN_INTERVAL_MINUTES = 5;
+export const MAX_SCAN_INTERVAL_MINUTES = 120;
+export const DEFAULT_SCAN_DURATION_MINUTES = 60;
+export const MIN_SCAN_DURATION_MINUTES = 1;
+export const MAX_SCAN_DURATION_MINUTES = 1440;
+
+/**
  * Detected scanner at runtime.
  * USB details are ephemeral and detected when scanning for devices.
  */

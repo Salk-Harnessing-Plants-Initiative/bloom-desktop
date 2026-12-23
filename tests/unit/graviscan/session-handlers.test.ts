@@ -211,25 +211,25 @@ describe('session-handlers', () => {
     it('should calculate totalCycles for continuous mode', async () => {
       const continuousParams = {
         ...baseParams,
-        interval: { intervalSeconds: 60, durationSeconds: 300 },
+        interval: { intervalSeconds: 180, durationSeconds: 900 },
       };
 
       await startScan(coordinator, continuousParams, sessionFns, onError);
 
       const sessionArg = sessionFns.setScanSession.mock.calls[0][0];
-      expect(sessionArg.totalCycles).toBe(5); // 300 / 60
+      expect(sessionArg.totalCycles).toBe(5); // 900 / 180
     });
 
     it('should ceil totalCycles for non-even division', async () => {
       const continuousParams = {
         ...baseParams,
-        interval: { intervalSeconds: 60, durationSeconds: 350 },
+        interval: { intervalSeconds: 180, durationSeconds: 1000 },
       };
 
       await startScan(coordinator, continuousParams, sessionFns, onError);
 
       const sessionArg = sessionFns.setScanSession.mock.calls[0][0];
-      expect(sessionArg.totalCycles).toBe(6); // Math.ceil(350/60) = 6
+      expect(sessionArg.totalCycles).toBe(6); // Math.ceil(1000/180) = 6
     });
 
     it('should reject when interval parameters are invalid', async () => {
@@ -246,7 +246,7 @@ describe('session-handlers', () => {
       );
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain('positive');
+      expect(result.error).toContain('Interval must be 3–120 minutes');
     });
 
     it('fails and does not set session state when no scanner comes online after initialize() (final-review #3)', async () => {
