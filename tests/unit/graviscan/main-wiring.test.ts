@@ -27,6 +27,7 @@ vi.mock('../../../src/main/python-paths', () => ({
 vi.mock('../../../src/main/graviscan/register-handlers', () => ({
   registerGraviScanHandlers: vi.fn(),
   _resetRegistration: vi.fn(),
+  isGraviScanBusy: vi.fn(() => false),
 }));
 
 vi.mock('../../../src/main/graviscan/scan-logger', () => ({

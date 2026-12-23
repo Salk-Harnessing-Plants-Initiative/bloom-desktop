@@ -75,7 +75,14 @@ describe('ExperimentDetail', () => {
     };
     win.electron.database.graviscans = { experimentDetail };
     win.electron.database.graviPlateAccessions = { listFiles };
-    win.electron.gravi = { readScanImage };
+    win.electron.gravi = {
+      readScanImage,
+      // No scan running: Link and Unlink work (useGraviScanActive).
+      getScanActivity: vi
+        .fn()
+        .mockResolvedValue({ success: true, data: { busy: false } }),
+      onScanActivityChanged: vi.fn(() => () => {}),
+    };
   });
 
   function renderPage(experimentId = 'exp-1') {

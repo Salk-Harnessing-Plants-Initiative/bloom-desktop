@@ -104,6 +104,7 @@ const CHANNELS = [
   'graviscan:validate-config',
   'graviscan:start-scan',
   'graviscan:get-scan-status',
+  'graviscan:get-scan-activity',
   'graviscan:cancel-scan',
   'graviscan:retry-scanner',
   'graviscan:get-output-dir',
@@ -117,6 +118,14 @@ const CHANNELS = [
   'graviscan:list-scan-files',
   'graviscan:parse-excel-file',
 ];
+
+/**
+ * The handlers pass on session functions that also announce scan-activity
+ * changes; they read the same session as the ones given.
+ */
+function sameSession(fns: { getScanSession: unknown }) {
+  return expect.objectContaining({ getScanSession: fns.getScanSession });
+}
 
 function createMockIpcMain() {
   const handlers = new Map<string, (...args: any[]) => any>();
@@ -173,7 +182,7 @@ describe('registerGraviScanHandlers', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
   });
 
-  it('registers all 22 IPC channels', () => {
+  it('registers all 23 IPC channels', () => {
     registerGraviScanHandlers(
       mockIpcMain as any,
       mockDb,
@@ -182,7 +191,7 @@ describe('registerGraviScanHandlers', () => {
       mockGetCoordinator
     );
 
-    expect(mockIpcMain.handle).toHaveBeenCalledTimes(22);
+    expect(mockIpcMain.handle).toHaveBeenCalledTimes(23);
     for (const channel of CHANNELS) {
       expect(mockIpcMain._handlers.has(channel)).toBe(true);
     }
@@ -244,7 +253,7 @@ describe('registerGraviScanHandlers', () => {
     it('graviscan:get-scan-status delegates to getScanStatus', async () => {
       await mockIpcMain._invoke('graviscan:get-scan-status');
       expect(sessionHandlers.getScanStatus).toHaveBeenCalledWith(
-        mockSessionFns,
+        sameSession(mockSessionFns),
         null
       );
     });
@@ -301,7 +310,7 @@ describe('registerGraviScanHandlers', () => {
       expect(sessionHandlers.retryScanner).toHaveBeenCalledWith(
         coordinator,
         mockDb,
-        mockSessionFns,
+        sameSession(mockSessionFns),
         'sc-1'
       );
       // Direct pass-through — no { success: true, data: {...} } envelope.
@@ -1911,7 +1920,7 @@ describe('registerGraviScanHandlers', () => {
     it('gives getScanStatus the last session', async () => {
       await mockIpcMain._invoke('graviscan:get-scan-status');
       expect(sessionHandlers.getScanStatus).toHaveBeenCalledWith(
-        mockSessionFns,
+        sameSession(mockSessionFns),
         lastSession
       );
     });

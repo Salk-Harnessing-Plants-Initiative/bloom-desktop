@@ -18,6 +18,7 @@ import {
   MAX_SCAN_INTERVAL_MINUTES,
   MIN_SCAN_DURATION_MINUTES,
   MAX_SCAN_DURATION_MINUTES,
+  formatMinutes,
 } from '../../types/graviscan';
 import { buildSaneName } from './scanner-handlers';
 import { scanLog } from './scan-logger';
@@ -114,16 +115,18 @@ interface StartScanParams {
 
 const SECONDS_PER_MINUTE = 60;
 
-export const TIMING_OUT_OF_RANGE =
-  'Interval must be 3–120 minutes and duration 1–1,440 minutes.';
+export const TIMING_OUT_OF_RANGE = `Interval must be ${MIN_SCAN_INTERVAL_MINUTES}–${MAX_SCAN_INTERVAL_MINUTES} minutes and duration ${MIN_SCAN_DURATION_MINUTES}–${formatMinutes(MAX_SCAN_DURATION_MINUTES)} minutes.`;
 
-function wholeSecondsBetween(
+function wholeMinutesBetween(
   value: unknown,
   minMinutes: number,
   maxMinutes: number
 ): boolean {
   return (
     Number.isInteger(value) &&
+    // Whole minutes, as on the page: a 200-second interval would restore
+    // as 3.33 minutes.
+    (value as number) % SECONDS_PER_MINUTE === 0 &&
     (value as number) >= minMinutes * SECONDS_PER_MINUTE &&
     (value as number) <= maxMinutes * SECONDS_PER_MINUTE
   );
@@ -138,12 +141,12 @@ function isValidTiming(interval: {
   durationSeconds: unknown;
 }): boolean {
   return (
-    wholeSecondsBetween(
+    wholeMinutesBetween(
       interval.intervalSeconds,
       MIN_SCAN_INTERVAL_MINUTES,
       MAX_SCAN_INTERVAL_MINUTES
     ) &&
-    wholeSecondsBetween(
+    wholeMinutesBetween(
       interval.durationSeconds,
       MIN_SCAN_DURATION_MINUTES,
       MAX_SCAN_DURATION_MINUTES

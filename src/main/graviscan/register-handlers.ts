@@ -30,6 +30,7 @@ import type { SessionRecords } from './session-records';
 import { verifyProgressToWindow, windowSender } from './recording-wiring';
 import { isValidWaveNumber } from '../database-handlers';
 import { BLOOM_OFF_MESSAGE, bloomConnectedHere } from '../config-store';
+import { DOWNLOAD_DURING_SCAN } from '../../types/graviscan';
 
 let registered = false;
 /** A Start Scan or Test Scanners request is being set up (#505). */
@@ -52,12 +53,22 @@ export const CANCEL_STILL_RUNNING =
 export const QR_CHECK_STILL_RUNNING =
   "The last scan's QR check is still running. Try again when it has finished.";
 
+// Kept exported from here for existing callers; defined with the types so
+// the page can recognise it.
+export { DOWNLOAD_DURING_SCAN };
+
 /**
- * Refusal for a download while a scan (or test scan) runs: the download
- * reads from the disk the scan is writing its images to.
+ * Whether a GraviScan scan is busy: a start is being set up, or a session
+ * is active. False until the handlers are registered (CylinderScan mode).
+ * Read by the database handlers, which refuse metadata link changes then.
  */
-export const DOWNLOAD_DURING_SCAN =
-  'A scan is in progress. Download the images once it has finished.';
+let busyProbe: (() => boolean) | null = null;
+export function isGraviScanBusy(): boolean {
+  return busyProbe?.() ?? false;
+}
+
+/** Sent whenever `isGraviScanBusy()` may have changed; pages ask again. */
+const SCAN_ACTIVITY_CHANGED = 'graviscan:scan-activity-changed';
 
 /**
  * Error returned to the renderer for any path that fails containment.
@@ -70,7 +81,7 @@ export function registerGraviScanHandlers(
   ipcMain: IpcMain,
   db: PrismaClient,
   getMainWindow: () => BrowserWindow | null,
-  sessionFns: SessionFns,
+  baseSessionFns: SessionFns,
   getCoordinator: () => ScanCoordinatorLike | null,
   createCoordinator?: () => Promise<ScanCoordinatorLike>,
   sessionRecords?: SessionRecords
@@ -81,6 +92,20 @@ export function registerGraviScanHandlers(
   registered = true;
   // Checks the window at send time (it may close mid-scan or mid-verify).
   const send = windowSender(getMainWindow);
+
+  // Every session set or cleared goes through here — startScan sets it,
+  // endScanSession clears it on every outcome — so each change is
+  // announced, whatever the mode, and whether or not a QR check runs (#584).
+  const announceActivity = () => send(SCAN_ACTIVITY_CHANGED);
+  const sessionFns: SessionFns = {
+    getScanSession: baseSessionFns.getScanSession,
+    setScanSession: (session) => {
+      baseSessionFns.setScanSession(session);
+      announceActivity();
+    },
+  };
+  const busy = () => starting || !!baseSessionFns.getScanSession()?.isActive;
+  busyProbe = busy;
 
   // Helper to wrap handlers with error handling
   function wrapHandler<T>(
@@ -325,10 +350,12 @@ export function registerGraviScanHandlers(
       return { success: false, error: QR_CHECK_STILL_RUNNING };
     }
     starting = true;
+    announceActivity();
     try {
       return await startScanRequest(params);
     } finally {
       starting = false;
+      announceActivity();
     }
   });
 
@@ -413,6 +440,11 @@ export function registerGraviScanHandlers(
     }
     return result;
   }
+
+  // Whether a scan is starting or running, for pages that lock during one.
+  ipcMain.handle('graviscan:get-scan-activity', () =>
+    wrapHandler(() => Promise.resolve({ busy: busy() }))()
+  );
 
   ipcMain.handle('graviscan:get-scan-status', () =>
     wrapHandler(() =>
@@ -592,7 +624,7 @@ export function registerGraviScanHandlers(
   });
 
   ipcMain.handle('graviscan:download-images', (_event, params) => {
-    if (sessionFns.getScanSession()?.isActive) {
+    if (busy()) {
       return { success: false, error: DOWNLOAD_DURING_SCAN };
     }
     // Check window at send-time, not registration-time
@@ -710,4 +742,5 @@ export function _resetRegistration(): void {
   registered = false;
   starting = false;
   cancelling = false;
+  busyProbe = null;
 }

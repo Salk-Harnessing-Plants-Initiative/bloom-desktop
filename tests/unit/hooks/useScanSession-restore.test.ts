@@ -533,6 +533,7 @@ describe('useScanSession restoring a session it did not start (#506 review)', ()
       expect(onRestoreSelection).toHaveBeenCalledWith({
         experimentId: 'exp-9',
         phenotyperId: 'pheno-9',
+        waveNumber: 4,
       });
 
       fire('Cancelled', {});

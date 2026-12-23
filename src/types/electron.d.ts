@@ -951,6 +951,11 @@ export interface GraviAPI {
     | { success: true; data: GetScanStatusResult }
     | { success: false; error: string }
   >;
+  /** Whether a scan is starting or running (#584). */
+  getScanActivity: () => Promise<
+    | { success: true; data: { busy: boolean } }
+    | { success: false; error: string }
+  >;
   cancelScan: () => Promise<
     | { success: true; data: GraviStartOrCancelScanResult }
     | { success: false; error: string }
@@ -1003,6 +1008,8 @@ export interface GraviAPI {
   ) => Promise<QRVerifyPlatesResult>;
 
   // Event listeners (return cleanup functions)
+  /** A scan started, failed to start, or ended; ask getScanActivity. */
+  onScanActivityChanged: (callback: () => void) => () => void;
   onScanStarted: (callback: (event: any) => void) => () => void;
   onScanComplete: (callback: (event: any) => void) => () => void;
   onGridStart: (callback: (data: any) => void) => () => void;

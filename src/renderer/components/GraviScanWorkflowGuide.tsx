@@ -1,4 +1,8 @@
 import { useNavigate } from 'react-router-dom';
+import {
+  UNAVAILABLE_DURING_SCAN_HINT,
+  isUnavailableDuringScan,
+} from '../graviscan/scan-lock';
 
 interface DailyWorkflowStep {
   id: string;
@@ -66,15 +70,6 @@ const SETUP_STEPS: DailyWorkflowStep[] = [
   },
 ];
 
-/**
- * Setup steps that can't be opened during a scan: they change a wave's
- * metadata links and so its plate assignments, which the running scan has
- * already recorded. The sidebar blocks the same two pages (Layout.tsx).
- */
-const UNAVAILABLE_DURING_SCAN = new Set(['metadata', 'experiments']);
-export const UNAVAILABLE_DURING_SCAN_HINT =
-  'Not available while a scan is in progress';
-
 interface GraviScanWorkflowGuideProps {
   /** A GraviScan scan session is running (see useGraviScanActive). */
   scanActive?: boolean;
@@ -132,7 +127,7 @@ export function GraviScanWorkflowGuide({
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           {SETUP_STEPS.map((step) => {
             const unavailable =
-              scanActive && UNAVAILABLE_DURING_SCAN.has(step.id);
+              scanActive && isUnavailableDuringScan(step.route);
             return (
               <button
                 key={step.id}

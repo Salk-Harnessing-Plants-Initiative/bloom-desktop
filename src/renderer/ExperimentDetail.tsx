@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useResizableColumns } from './hooks/useResizableColumns';
 import { useWaveMetadataLinks } from './hooks/useWaveMetadataLinks';
+import { useGraviScanActive } from './hooks/useGraviScanActive';
+import { UNAVAILABLE_DURING_SCAN_HINT } from './graviscan/scan-lock';
 import {
   computeDistinctValueSummary,
   computeNameList,
@@ -236,6 +238,10 @@ export function ExperimentDetail() {
   const [newAccession, setNewAccession] = useState<string>('');
   const [isLinking, setIsLinking] = useState(false);
   const [unlinkingWave, setUnlinkingWave] = useState<number | null>(null);
+  // The session's QR check reads the wave's link when the scan ends, so
+  // links aren't changed during a scan (the main process refuses it too).
+  const scanActive = useGraviScanActive();
+  const scanTitle = scanActive ? UNAVAILABLE_DURING_SCAN_HINT : undefined;
 
   useEffect(() => {
     setNewWave(suggestedNextWave);
@@ -435,7 +441,8 @@ export function ExperimentDetail() {
                     onClick={() =>
                       handleUnlink(l.wave_number, l.accession.name)
                     }
-                    disabled={unlinkingWave !== null}
+                    disabled={unlinkingWave !== null || scanActive}
+                    title={scanTitle}
                     className="text-red-600 hover:bg-red-50 rounded px-2 py-1 text-sm disabled:opacity-50"
                   >
                     {unlinkingWave === l.wave_number
@@ -490,7 +497,8 @@ export function ExperimentDetail() {
               </div>
               <button
                 onClick={handleLink}
-                disabled={isLinking}
+                disabled={isLinking || scanActive}
+                title={scanTitle}
                 className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 text-sm"
               >
                 {isLinking ? 'Linking...' : 'Link'}

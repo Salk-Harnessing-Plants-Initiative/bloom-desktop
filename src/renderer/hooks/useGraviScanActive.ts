@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react';
 
 /**
- * Whether a GraviScan scan session (or test scan) is running, for pages
- * that must not do certain things during one: Browse (Download, Box
- * backup), the sidebar and the Home guide (Metadata, Experiments).
+ * Whether a GraviScan scan is starting or running, for pages that must not
+ * do certain things during one: Browse (Download, Box backup), the sidebar
+ * and the Home guide (Metadata, Experiments), Experiment Details (Link,
+ * Unlink).
  *
- * Asks the main process once on mount, and once more after each session
- * event. It asks rather than guessing from the event, because single
- * scans emit no interval events and the order of events isn't guaranteed.
- * Never polled. With `enabled` false (another app mode, where the GraviScan
- * API may not exist) it does nothing and reports false.
+ * Asks the main process once on mount, and again each time it announces a
+ * change of scan activity: a start accepted, a start failed, a session set
+ * or cleared — whatever the mode or outcome, and whether or not a QR check
+ * runs (#584). Never polled. With `enabled` false (another app mode, where
+ * the GraviScan API may not exist) it does nothing and reports false.
  */
 export function useGraviScanActive(enabled = true): boolean {
-  const [active, setActive] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!enabled) return;
@@ -21,36 +22,26 @@ export function useGraviScanActive(enabled = true): boolean {
 
     const refresh = () => {
       gravi
-        .getScanStatus()
+        .getScanActivity()
         .then((result) => {
           // A failed request keeps the last answer.
-          if (mounted && result.success) setActive(!!result.data?.isActive);
+          if (mounted && result.success) setBusy(result.data.busy);
         })
         .catch((error: unknown) => {
           console.error(
-            '[GraviScan] Scan status check failed:',
+            '[GraviScan] Scan activity check failed:',
             error instanceof Error ? error.message : 'Unknown error'
           );
         });
     };
 
     refresh();
-    const cleanups = [
-      gravi.onScanStarted(refresh),
-      gravi.onIntervalStart(refresh),
-      gravi.onIntervalComplete(refresh),
-      gravi.onCancelled(refresh),
-      gravi.onVerifyComplete(refresh),
-      gravi.onScanError((data: Record<string, unknown>) => {
-        // Only a session-wide error (no plate) can mean the session ended.
-        if (!data?.scanner_id && !data?.scannerId) refresh();
-      }),
-    ];
+    const stopListening = gravi.onScanActivityChanged(refresh);
     return () => {
       mounted = false;
-      cleanups.forEach((cleanup) => cleanup?.());
+      stopListening();
     };
   }, [enabled]);
 
-  return enabled && active;
+  return enabled && busy;
 }

@@ -58,6 +58,11 @@ const mockGraviAPI = {
   getScanStatus: vi
     .fn()
     .mockResolvedValue({ success: true, data: { isActive: false } }),
+  // Layout, Home and Browse lock some links during a scan.
+  getScanActivity: vi
+    .fn()
+    .mockResolvedValue({ success: true, data: { busy: false } }),
+  onScanActivityChanged: vi.fn().mockReturnValue(vi.fn()),
   // GraviScan Capture Scan screen (Tier 4) — fetched unconditionally on
   // mount to build the startScan() sane_name map.
   detectScanners: vi.fn().mockResolvedValue({

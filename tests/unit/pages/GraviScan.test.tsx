@@ -346,6 +346,12 @@ describe('GraviScan screen composition', () => {
       expect(screen.getByLabelText(/wave/i)).toBeDisabled();
     });
 
+    it('locks the plate grid while the scan is starting, showing what was sent', () => {
+      session.isStarting = true;
+      render(<GraviScan />);
+      expect(screen.getByDisplayValue('PLATE_007')).toBeDisabled();
+    });
+
     it("locks the plate grid and shows the running scan's own plates", () => {
       session.isScanning = true;
       session.sessionSettings = SETTINGS;
@@ -401,6 +407,35 @@ describe('GraviScan screen composition', () => {
           phenotyperId: 'pheno-9',
         })
       );
+    });
+
+    it("keeps the saved wave from overriding a restored session's wave", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const win = global.window as any;
+      let answer!: (value: unknown) => void;
+      win.electron.session.get = vi.fn(
+        () => new Promise((resolve) => (answer = resolve))
+      );
+      mockWaveNumber.setWaveNumber.mockClear();
+      render(<GraviScan />);
+      const params = useScanSessionSpy.mock.calls.at(-1)![0];
+      act(() =>
+        params.onRestoreSelection({
+          experimentId: 'exp-9',
+          phenotyperId: 'pheno-9',
+          waveNumber: 4,
+        })
+      );
+      expect(mockWaveNumber.setWaveNumber).toHaveBeenLastCalledWith(4);
+
+      await act(async () =>
+        answer({
+          experimentId: 'exp-old',
+          phenotyperId: 'pheno-old',
+          waveNumber: 1,
+        })
+      );
+      expect(mockWaveNumber.setWaveNumber).not.toHaveBeenCalledWith(1);
     });
 
     it("unlocks with the scan's timing when a continuous scan ends", () => {

@@ -167,6 +167,18 @@ async function enrichWedgeEvent(
 // Session state management
 // =============================================================================
 
+/** Set once the handlers are registered (graviscan mode only). */
+let busyCheck: (() => boolean) | null = null;
+
+/**
+ * Whether a GraviScan scan is starting or running. False before GraviScan
+ * is initialised, and always in CylinderScan mode. For the database
+ * handlers, which are registered first.
+ */
+export function isGraviScanBusy(): boolean {
+  return busyCheck?.() ?? false;
+}
+
 export const graviSessionFns: SessionFns = {
   getScanSession: () => scanSession,
   setScanSession: (s: ScanSessionState | null) => {
@@ -469,7 +481,10 @@ export async function initGraviScan(
   _db = db;
 
   // Lazy import to avoid loading sharp/native modules in cylinderscan mode
-  const { registerGraviScanHandlers } = await import('./register-handlers');
+  const { registerGraviScanHandlers, isGraviScanBusy: busy } = await import(
+    './register-handlers'
+  );
+  busyCheck = busy;
   const { cleanupOldLogs } = await import('./scan-logger');
   const { setAuditLogger } = await import('../database-handlers');
   const { createGraviScanRecording } = await import('./recording-wiring');
@@ -581,6 +596,7 @@ export async function _resetWiringState(): Promise<void> {
   lastSeenCycleNumber = -1;
   _db = null;
   _recording = null;
+  busyCheck = null;
   // Dynamic import to avoid pulling in register-handlers (and its transitive
   // sharp/native dependencies) at module load time.
   const { _resetRegistration } = await import('./register-handlers');
